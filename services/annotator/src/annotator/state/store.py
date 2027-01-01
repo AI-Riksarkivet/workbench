@@ -118,14 +118,18 @@ from annotator.state.outcomes import ModelOutcomes, model_outcomes
 from annotator.state.task_query import (
     Contributor,
     PageExtras,
+    ProjectWaiting,
     SortOrder,
     TaskFilter,
     TaskPage,
     TaskSort,
+    UnfinishedPublish,
     contributors_of,
     judgements_of,
     page_of,
     samplings_of,
+    waiting_among,
+    waiting_of,
     work_of,
 )
 from annotator.text import storable_json, storable_text
@@ -623,6 +627,14 @@ class AnnotatorStore:
                 )
             rows = await cursor.fetchall()
             return await self._with_counts(conn, [_project(row[0]) for row in rows])
+
+    async def waiting_among(
+        self, reader: str, *, labels: Collection[str] | None, reviews: Collection[str] | None, publishes: Collection[str] | None
+    ) -> tuple[list[ProjectWaiting], list[UnfinishedPublish]]:
+        """What waits for ``reader`` in the projects they may label in, review in and publish (each None: every project)."""
+        async with self._connection() as conn:
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            return await waiting_among(conn, reader, labels=labels, reviews=reviews, publishes=publishes)
 
     # ---------------------------------------------------------------------------------------------
     # The publish lease
@@ -1336,6 +1348,8 @@ class AnnotatorStore:
                 page.judgements, page.judged = await judgements_of(conn, project_id=project_id, filters=filters, task_ids=page.task_ids)
             if extras.sampling:
                 page.samplings, page.sampled = await samplings_of(conn, project_id=project_id, filters=filters, task_ids=page.task_ids, placed=page.placed)
+            if extras.waiting_for is not None:
+                page.waiting = await waiting_of(conn, project_id, extras.waiting_for)
             people = await contributors_of(conn, project_id) if extras.contributors else None
         by_id: dict[str, Task] = {}
         for document, now in rows:

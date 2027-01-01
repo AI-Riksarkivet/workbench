@@ -387,7 +387,7 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	for (const view of ['Map', 'Graph', 'Tree'])
 		await expect(views.getByRole('menuitem', { name: view })).toContainText('Set up…');
 	await expect(page.getByRole('menuitem', { name: 'Player' })).toHaveAccessibleDescription(
-		'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound',
+		'nothing describes this table’s media to a player, and Values shows a row’s own pictures and sound',
 	);
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('menu')).toHaveCount(0);

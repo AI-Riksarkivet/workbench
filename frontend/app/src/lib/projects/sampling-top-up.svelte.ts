@@ -1,5 +1,5 @@
 /**
- * THE TOP-UP on the Label tab (ADR 0034): once per visit while the project's strategy is on, whatever the listing says
+ * THE TOP-UP of the grid (ADR 0034): once per visit while the project's strategy is on, whatever the listing says
  * of it, a round numbers up to 50 items in each lane the strategy orders by, and the list is read again. Then it stops:
  * another round is the person's ("Score more"), offered only while a round can reach an item not yet tried.
  *

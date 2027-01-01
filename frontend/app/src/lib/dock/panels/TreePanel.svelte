@@ -78,7 +78,7 @@
 		const level = treePath(hierarchy, kept.drill).at(-1) ?? hierarchy;
 		const { shown, hidden } = treeCount(level, noiseLabel, kept.showNoise);
 		return {
-			shown: `${counted(shown, 'row')}${hidden > 0 ? `, ${counted(hidden, 'noise row')} hidden` : ''}`,
+			shown: `${counted(shown, 'row')}${hidden > 0 ? `, ${counted(hidden, 'row')} with no topic hidden` : ''}`,
 			ms: read.ms,
 		};
 	});
@@ -111,7 +111,7 @@
 			'A cell’s area is how many rows carry its topic.',
 			'Click a branch to go into it, and a step of the path above to come back up.',
 			'Click a topic with no branches under it, or Show results, to list its rows in Results.',
-			'Noise is the rows no topic took; it is hidden until Show noise.',
+			'Rows no topic took are hidden until “Show rows with no topic”.',
 		]}
 	/>
 {/snippet}

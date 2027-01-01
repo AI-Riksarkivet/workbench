@@ -270,7 +270,6 @@
 			.map(([, key]) => key),
 	);
 	const gridNames = $derived(new Set(labels.map((c) => c.name)));
-	const mayReview = $derived(permissions.includes('can_review'));
 	const mayAnnotate = $derived(permissions.includes('can_annotate'));
 
 	// SAMPLING'S LINE AND ITS TOP-UP: what the listing says of the project's sampling, and the round that reads and scores
@@ -1373,17 +1372,6 @@
 
 <div class="flex min-w-0 flex-col gap-3" data-testid="label-grid-panel">
 	<div class="flex flex-wrap items-center gap-2">
-		{#if mayReview}
-			<ToggleGroup.Root
-				label="Whose items"
-				value={query.pass}
-				onValueChange={(pass) =>
-					showList({ ...query, pass: pass === 'review' ? 'review' : 'label', page: 1 })}
-			>
-				<ToggleGroup.Item value="label">To label</ToggleGroup.Item>
-				<ToggleGroup.Item value="review">To review</ToggleGroup.Item>
-			</ToggleGroup.Root>
-		{/if}
 		{#if samples}
 			<ToggleGroup.Root
 				label="Order"

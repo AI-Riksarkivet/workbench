@@ -26,10 +26,10 @@ from pydantic import SecretStr
 
 from annotator.annotations import save, tags, versions, wire
 from annotator.api.security import authenticate, current_subject, get_authorizer
-from annotator.api.v1.endpoints import me, members, project_events, projects
+from annotator.api.v1.endpoints import me, members, project_events, projects, waiting
 from annotator.api.v1.endpoints import tasks as task_doors
 from annotator.core.config import AnnotatorSettings
-from annotator.projects.models import Task
+from annotator.projects.models import AnnotationProject, ProjectState, Task
 from annotator.state.store import AnnotatorStore
 from services.annotator.tests.conftest import unit_path
 from tests.media_catalog import lakehouse_dir, write_table
@@ -54,6 +54,12 @@ class _Door:
         portal = self._client.portal
         assert portal is not None, "the client is not running the app"
         portal.call(self._app.state.store.send_tasks, task.project_id, [task])
+
+    def keep(self, project: AnnotationProject) -> None:
+        """Write a project into the store in the state it says."""
+        portal = self._client.portal
+        assert portal is not None, "the client is not running the app"
+        portal.call(self._app.state.store.create_project, project)
 
     def as_(self, person: str) -> TestClient:
         self._who[0] = f"keycloak~{person}"
@@ -105,6 +111,7 @@ def door(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, tmp_pat
     app.include_router(me.router)
     app.include_router(task_doors.router)
     app.include_router(project_events.router)
+    app.include_router(waiting.router)
     app.dependency_overrides[current_subject] = lambda: who[0]
     app.dependency_overrides[authenticate] = lambda: Caller(
         principal=Principal.parse(who[0]),
@@ -118,6 +125,44 @@ def door(openfga_store: OpenFgaStore, state_settings: AnnotatorSettings, tmp_pat
 
 def _authz_of(request: Request) -> fga.Authorizer:
     return request.app.state.authz
+
+
+def _item(task_id: str, project: str) -> Task:
+    source = {"kind": "chunks", "keys": [f"{DOC}/0/{task_id}"], "where": DATASET}
+    return Task.model_validate({"task_id": task_id, "project_id": project, "source": source, "media": {"kind": "image"}})
+
+
+def test_what_waits_for_a_person_is_of_the_projects_they_may_work_on_and_is_their_work_alone(door: _Door, openfga_store: OpenFgaStore) -> None:
+    door.keep(AnnotationProject(project_id="charters", tenant="acme", slug="charters", state=ProjectState.LABELING))
+    openfga_store.write(
+        *((f"user:keycloak~{person}", role, "project:charters") for person, role in (("alice", "owner"), ("bob", "annotator"), ("rex", "reviewer")))
+    )
+    for name in ("one", "two", "three"):
+        door.seed(_item(name, "charters"))
+    assert door.as_("rex").post("/tasks/one/events", json={"event": "claim"}).status_code == 200
+    assert door.as_("bob").post("/tasks/two/events", json={"event": "claim"}).status_code == 200
+    assert door.as_("bob").post("/tasks/two/events", json={"event": "submit"}).status_code == 200
+    door.keep(
+        AnnotationProject(project_id="stuck", tenant="acme", slug="maps", title="Maps", state=ProjectState.PUBLISH_FAILED, publish_error="the store said no")
+    )
+    openfga_store.write(("user:keycloak~alice", "owner", "project:stuck"), ("user:keycloak~bob", "annotator", "project:stuck"))
+
+    def waits(person: str) -> dict[str, Any]:
+        return door.as_(person).get("/waiting").json()
+
+    def counts(person: str) -> list[tuple[str, int, int]]:
+        return [(p["name"], p["to_label"], p["to_review"]) for p in waits(person)["projects"]]
+
+    # one is rex's claim, two bob's submission, three nobody's.
+    assert counts("bob") == [("charters", 1, 0)], "an annotator is offered no review, and not another's claim"
+    assert counts("rex") == [("charters", 2, 1)]
+    assert counts("alice") == [("charters", 1, 1)]
+    assert waits("mallory") == {"projects": [], "publishes": [], "truncated": False}
+    # Granted one more project than the store lists, tom is told his may be cut.
+    _annotates(openfga_store, "tom", fga.LIST_OBJECTS_MAX + 1)
+    assert waits("tom")["truncated"] is True
+    assert waits("alice")["publishes"] == [{"project_id": "stuck", "name": "Maps", "tenant": "acme", "failed": True}]
+    assert waits("bob")["publishes"] == [], "a publish is its publishers' to know of"
 
 
 def _create(door: _Door, person: str) -> Any:
@@ -431,35 +476,14 @@ def test_a_viewer_reads_the_unit_of_a_task_and_no_other(door: _Door, openfga_sto
     assert (other.status_code, other.json()["detail"]) == (404, f"unit {OTHER_UNIT} of dataset {DATASET} is not this item's")
 
 
-def test_me_is_the_persons_standing_in_each_organisation_and_their_working_role_on_each_project(door: _Door, openfga_store: OpenFgaStore) -> None:
-    """`/me` answers the caller's own standing from the store: each organisation's admin or member, and their strongest
-    working role on each project (an org admin owns every project of the org; a viewer's grant is no working role), so a
-    person who only labels is told apart from a reviewer and an org admin. tom, granted one more project than OpenFGA
-    lists, is told his list was cut."""
-    project = _create(door, "alice").json()["project_id"]
-    openfga_store.write(
-        ("user:keycloak~fay", "annotator", f"project:{project}"),
-        ("user:keycloak~rita", "reviewer", f"project:{project}"),
-        ("user:keycloak~vic", "viewer", f"project:{project}"),
-    )
-    _annotates(openfga_store, "tom", fga.LIST_OBJECTS_MAX + 1)
+def test_me_is_the_persons_standing_in_each_organisation(door: _Door) -> None:
+    by = {person: door.as_(person).get("/me").json() for person in ("olga", "alice", "mallory")}
 
-    by = {person: door.as_(person).get("/me").json() for person in ("olga", "alice", "rita", "fay", "vic", "mallory", "tom")}
-    many = by.pop("tom")
-
-    assert (by["olga"]["estate_admin"], by["olga"]["orgs"], by["olga"]["name"]) == (True, [{"org": "acme", "role": "admin"}], None)
-    assert (by["alice"]["estate_admin"], by["alice"]["orgs"], by["alice"]["name"]) == (False, [{"org": "acme", "role": "member"}], "Alice Ek")
-    assert (by["mallory"]["sub"], by["mallory"]["estate_admin"], by["mallory"]["orgs"]) == ("keycloak~mallory", False, [])
-    assert {person: (me["estate_admin"], me["projects"]) for person, me in by.items()} == {
-        "olga": (True, [{"project": project, "role": "owner"}]),
-        "alice": (False, [{"project": project, "role": "owner"}]),
-        "rita": (False, [{"project": project, "role": "reviewer"}]),
-        "fay": (False, [{"project": project, "role": "annotator"}]),
-        "vic": (False, []),
-        "mallory": (False, []),
+    assert by == {
+        "olga": {"sub": "keycloak~olga", "name": None, "email": None, "orgs": [{"org": "acme", "role": "admin"}]},
+        "alice": {"sub": "keycloak~alice", "name": "Alice Ek", "email": "alice@acme.example", "orgs": [{"org": "acme", "role": "member"}]},
+        "mallory": {"sub": "keycloak~mallory", "name": None, "email": None, "orgs": []},
     }
-    assert {person: me["projects_truncated"] for person, me in by.items()} == dict.fromkeys(by, False)
-    assert (len(many["projects"]), many["projects_truncated"]) == (fga.LIST_OBJECTS_MAX, True)
 
 
 def _annotates(openfga_store: OpenFgaStore, person: str, count: int) -> None:

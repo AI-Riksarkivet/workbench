@@ -631,6 +631,15 @@ export const TaskListingSchema = v.object({
 	/** The datasets the project's items come from, for the filter by dataset. */
 	datasets: v.optional(v.array(v.string()), []),
 	contributors: v.optional(v.array(ContributorSchema), []),
+	/** With `include=waiting`: what of the project waits for the reader, each number that of the list it opens. */
+	waiting: v.optional(
+		v.object({
+			to_label: v.number(),
+			to_review: v.number(),
+			labeled: v.number(),
+			labeled_by_reader: v.number(),
+		}),
+	),
 	/** With `include=judge`: the project's judge and how it has read the filter's items. */
 	judge: v.optional(JudgeStateSchema),
 	/** With `include=sampling`: the project's sampling and how many of the filter's items it has numbers for. */

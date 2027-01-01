@@ -600,6 +600,8 @@ class TaskInclude(StrEnum):
     DETAILS = "details"
     #: Each person's part in the project over all its items.
     CONTRIBUTORS = "contributors"
+    #: How many items wait for the caller's labeling and review, and how many hold work (`task_query.Waiting`).
+    WAITING = "waiting"
     #: With `details`, each item's work as a bulk label reads it (`task_query.ItemWork`), or null where the caller may not
     #: read that item's work (`tasks.reads_work`).
     WORK = "work"
@@ -747,6 +749,7 @@ async def _listing(
             judge=details_asked and TaskInclude.JUDGE in includes,
             sampling=details_asked and TaskInclude.SAMPLING in includes,
             contributors=TaskInclude.CONTRIBUTORS in includes,
+            waiting_for=subject if TaskInclude.WAITING in includes else None,
         ),
     )
     listing: dict[str, Any] = index.model_dump(mode="json")
@@ -773,6 +776,8 @@ async def _listing(
         if TaskInclude.SAMPLING in includes and page.sampled is not None:
             listing["sampling"] = _sampling_of(project, endpoint, page.sampled).model_dump(mode="json")
         named |= principals_in(details)
+    if page.waiting is not None:
+        listing["waiting"] = page.waiting.model_dump()
     if contributors is not None:
         listing["contributors"] = [c.model_dump() for c in contributors]
         named |= {c.principal for c in contributors}
@@ -806,7 +811,7 @@ async def list_project_tasks(
     middle, at ``position``. Each item comes with its ``legal_events``, what the caller may fire on it now
     (`machines.caller_events`), the single source every screen renders its actions from, and with ``include=work`` its
     ``work`` (its draft's revision and whole-item tags, from the same snapshot). ``include=contributors`` adds each
-    person's part over all items. Every principal the answer names is in ``people`` with the name they last wrote under,
+    person's part over all items, and ``include=waiting`` how many items wait for the caller. Every principal the answer names is in ``people`` with the name they last wrote under,
     where one is kept (`annotator.people`).
     """
     await require_view(checker, subject, f"project:{project_id}", unseen_project(project_id))

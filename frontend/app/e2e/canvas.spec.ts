@@ -1,7 +1,7 @@
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test';
 import { AFTER_THE_WAIT_MS, adapterAnswersLate } from './adapter';
 import { animationFrames, expect, test, callsOf, person, signIn, watchCsp } from './session';
-import { openScreen } from './rail';
+import { openItems } from './rail';
 import { canvasReading, copyReadings, rebuildsOf, storeReading } from './readings';
 import { EDGE } from './ports';
 import { asRecording } from './recording';
@@ -220,7 +220,7 @@ test('an item opens on the canvas from its queue, drawn by WebGPU under the CSP,
 	const who = await as(context, 'Annotator');
 	const violations = await watchCsp(page);
 	const calls = annotationCalls(page);
-	await page.goto('/projects/pages');
+	await page.goto('/projects/pages?tab=items');
 
 	await page.getByRole('link', { name: `Annotate ${NAME}` }).click();
 
@@ -3946,7 +3946,7 @@ for (const { who, task, key, reason } of [
 		context,
 	}) => {
 		await as(context, who);
-		await page.goto('/projects/pages');
+		await page.goto('/projects/pages?tab=items');
 		await page
 			.getByRole('link', { name: `View ${key}`, exact: true })
 			.and(page.locator(`[href="/projects/pages/tasks/${task}"]`))
@@ -4344,7 +4344,7 @@ test('a reviewer walks the judge’s order: reads what it flagged, finds the fla
 	await ready(page);
 	const panel = page.getByTestId('task-panel');
 	const judge = panel.getByTestId('task-judge');
-	await expect(judge.getByTestId('judge-by')).toHaveText('judged by stand-in-judge stand-in.1');
+	await expect(judge.getByTestId('judge-by')).toHaveText('checked by stand-in-judge stand-in.1');
 	await expect(judge.getByTestId('judge-flag')).toHaveText(
 		"The caption label: the stand-in judge doubts every 'caption': it would say 'figure' (suggests figure)",
 	);
@@ -5518,7 +5518,7 @@ test('back on the review list after a verdict, the judge is asked only about the
 	});
 	await page.getByRole('link', { name: "Back to the project's queue" }).click();
 	await expect(page.getByTestId('project-screen')).toHaveText('Items');
-	await openScreen(page, 'Review');
+	await openItems(page, 'To review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
 		'The checking model is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',

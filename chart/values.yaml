@@ -62,6 +62,8 @@ route:
     # the descriptor a person who may write a dataset's tables sets, and clears
     - /descriptors
     - /published
+    # Home's read: what waits for the reader across their projects
+    - /waiting
   # The Gateway the routes attach to. Required while `enabled`.
   parentRefs: []
   # The hosts the routes answer for; empty answers every host the Gateway serves. A route naming a host wins over one

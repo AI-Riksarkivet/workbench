@@ -16,7 +16,7 @@
 		try {
 			// The return path rode the OIDC state from `/auth/login?redirect=`; `completeLogin` keeps it
 			// only when it is a same-origin path. `goto` rejects a URL that names no route, so a return
-			// path that names none lands where the root sends the person (`#lib/landing.ts`) rather than failing a
+			// path that names none lands on Home rather than failing a
 			// completed sign-in.
 			const returnTo = await completeLogin();
 			// A sign-in asked without prompting that the issuer could not answer so: the browser is leaving to ask the

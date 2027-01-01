@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ListTree, LayoutList, Map as MapIcon } from '@lucide/svelte';
 import { appSidebar, railKind, type DatasetRows, type Here } from './nav.ts';
-import { EXPLORE, ANNOTATE } from './nav-names.ts';
-import type { PageNavLeaf } from '#lib/shell/nav-config.ts';
+import { DATA, HOME, WORK } from './nav-names.ts';
+import { currentOf, type PageNavLeaf } from '#lib/shell/nav-config.ts';
 
 /** The app's link with no base path: the path as given, the reader's project after it. */
 const link = (path: string): string => {
@@ -74,18 +74,21 @@ const row = (nav: ReturnType<typeof appSidebar>, key: string): PageNavLeaf => {
 };
 
 describe('the sidebar on a page of its own', () => {
-	it('names the two halves by what the reader does there, the one the page is in current', () => {
-		const nav = appSidebar(link, here('/datasets'));
-		expect(nav.halves.items.map((leaf) => [leaf.title, leaf.href, leaf.current])).toEqual([
-			[EXPLORE, '/datasets?project=p1', 'page'],
-			[ANNOTATE, '/projects?project=p1', 'true'],
+	it('has three places, the one the page is in current: on its own page, and below it', () => {
+		const currentAt = (path: string) =>
+			appSidebar(link, here(path)).places.map((leaf) => currentOf(leaf, path));
+		const { places } = appSidebar(link, here('/datasets'));
+		expect(places.map((leaf) => [leaf.title, leaf.href])).toEqual([
+			[HOME, '/?project=p1'],
+			[DATA, '/datasets?project=p1'],
+			[WORK, '/projects?project=p1'],
 		]);
-		expect(nav.halves.items[0]!.match('/datasets/x')).toBe(true);
-		expect(nav.halves.items[1]!.match('/datasets/x')).toBe(false);
-		expect(appSidebar(link, here('/datasets/x')).halves.items[0]!.current).toBe('true');
+		expect(currentAt('/')).toEqual(['page', undefined, undefined]);
+		expect(currentAt('/datasets')).toEqual([undefined, 'page', undefined]);
+		expect(currentAt('/projects/p1/tasks/t1')).toEqual([undefined, undefined, 'true']);
 	});
 
-	it('offers the switcher of the half with nothing chosen, the recents and the whole list, and no rows', () => {
+	it('offers the switcher of the place with nothing chosen, the recents and the whole list, and no rows', () => {
 		const nav = appSidebar(link, here('/datasets'), {
 			recents: {
 				datasets: [
@@ -169,7 +172,7 @@ describe('the sidebar inside a dataset', () => {
 describe('the sidebar inside a project', () => {
 	const project = { project: 'sorting', name: 'Sorting', permissions: ['can_annotate'] };
 
-	it('lists the project’s screens, each its own icon, the one in the address marked', () => {
+	it('lists the project’s screens, its items one of them whichever way they are looked at', () => {
 		const nav = appSidebar(link, here('/projects/sorting?tab=browse', { project: 'sorting' }), {
 			project,
 		});
@@ -177,14 +180,11 @@ describe('the sidebar inside a project', () => {
 		expect(nav.rows?.label).toBe('Screens');
 		expect(screens.map((leaf) => [leaf.title, leaf.href])).toEqual([
 			['Items', '/projects/sorting?project=p1'],
-			['Label', '/projects/sorting?tab=label&project=p1'],
-			['Browse', '/projects/sorting?tab=browse&project=p1'],
-			['Review', '/projects/sorting?tab=review&project=p1'],
 			['Settings', '/projects/sorting?tab=settings&project=p1'],
 			['Publish', '/projects/sorting?tab=publish&project=p1'],
 		]);
 		expect(new Set(screens.map((leaf) => leaf.icon)).size).toBe(screens.length);
-		expect(screens.filter((leaf) => leaf.match('')).map((leaf) => leaf.title)).toEqual(['Browse']);
+		expect(screens.filter((leaf) => leaf.match('')).map((leaf) => leaf.title)).toEqual(['Items']);
 	});
 
 	it('names the project by its title once read, else as last opened, else by its id', () => {
@@ -193,18 +193,6 @@ describe('the sidebar inside a project', () => {
 		expect(appSidebar(link, at, { project, recents }).switcher?.chosen?.name).toBe('Sorting');
 		expect(appSidebar(link, at, { recents }).switcher?.chosen?.name).toBe('Old title');
 		expect(appSidebar(link, at).switcher?.chosen).toEqual({ name: 'sorting', title: 'sorting' });
-	});
-
-	it('shows Review disabled with the page’s own reason to a reader who does not review', () => {
-		const at = here('/projects/sorting/tasks/t1', { project: 'sorting' });
-		const annotator = row(appSidebar(link, at, { project }), 'screen:review');
-		expect(annotator.unavailable).toBe("Reviewing is for this project's reviewers and managers.");
-		const reviewer = { ...project, permissions: ['can_annotate', 'can_review'] };
-		expect(row(appSidebar(link, at, { project: reviewer }), 'screen:review').unavailable).toBe(
-			undefined,
-		);
-		// On a task's canvas no screen is the one shown.
-		expect(rows(appSidebar(link, at, { project })).some((leaf) => leaf.match(''))).toBe(false);
 	});
 });
 

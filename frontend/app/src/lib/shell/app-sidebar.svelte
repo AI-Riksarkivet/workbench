@@ -1,12 +1,11 @@
 <script lang="ts">
 	import * as Sidebar from '@ui-kit/core/sidebar';
-	import HalfSwitch from './half-switch.svelte';
 	import PageNav from './page-nav.svelte';
 	import Switcher from './switcher.svelte';
 	import type { PageNav as PageNavConfig } from './nav-config.ts';
 
-	// The app's one navigation, on three levels and nothing else: the two halves of the product, the switcher of the
-	// object the half is about, and that object's panels or screens. Collapsed, it is their icons, the halves one button.
+	// The app's one navigation, on three levels and nothing else: the menu's places, the switcher of the object the open
+	// one is about, and that object's panels or screens. Collapsed, it is their icons.
 	let { pathname = '', pageNav = null }: { pathname?: string; pageNav?: PageNavConfig | null } =
 		$props();
 
@@ -24,7 +23,7 @@
 	<nav aria-label="Pages" class="contents">
 		{#if pageNav}
 			<Sidebar.Header class="gap-2 pt-2">
-				<HalfSwitch {pathname} items={pageNav.halves.items} label={pageNav.halves.label} />
+				<PageNav {pathname} items={pageNav.places} label="Places" />
 				{#if pageNav.switcher}
 					<Switcher switcher={pageNav.switcher} />
 				{/if}

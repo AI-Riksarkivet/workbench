@@ -211,7 +211,7 @@
 				shown:
 					points < found
 						? meeting(explore.mapSelection)
-						: `${counted(points, 'row')} of the ${of === 'query' ? 'query' : `${of} selection`}`,
+						: `${counted(points, 'row')} of the ${of === 'query' ? 'query' : `${of === 'atlas' ? 'map' : of} selection`}`,
 				cut: bothCuts(cut, selectionListed(hits.length, points, SEND_TASK_CAP)),
 				ms: explore.hitsMs,
 			};

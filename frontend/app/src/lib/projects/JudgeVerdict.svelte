@@ -1,5 +1,5 @@
 <script lang="ts">
-	// What a project's judge said of one submission, the same on the Review tab and on the canvas: a flagged item says
+	// What a project's judge said of one submission, the same in the list to review and on the canvas: a flagged item says
 	// "Flagged" and each thing the judge disagreed with (a label, or the whole item), its reason and the class it would
 	// have given instead; an item it found nothing in says so quietly. Either names the model and version that judged.
 	// Where the reviewer has decided, whether they agreed with the flags. On the canvas a flagged label is a button
@@ -21,7 +21,7 @@
 		onshape?: (shapeId: string) => void;
 	} = $props();
 
-	const by = $derived(`judged by ${judgement.model} ${judgement.version}`);
+	const by = $derived(`checked by ${judgement.model} ${judgement.version}`);
 	const labelOf = (shapeId: string): string => {
 		const name = shapeName(shapeId);
 		return name ? `The ${name} label` : 'A label';

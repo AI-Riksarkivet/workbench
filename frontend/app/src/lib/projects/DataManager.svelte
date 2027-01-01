@@ -13,7 +13,6 @@
 	// SAMPLING (ADR 0034): while the project's strategy is on, the table is in its order unless the address names another
 	// sort (a column's header), and each item says why it stands where it does and who chose it to be sent.
 	import { classOptions, type DeclaredClass } from '#lib/labels/class-tree.ts';
-	import { onMount } from 'svelte';
 	import { DATE_LOCALE, formatDay } from '#lib/dates.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -43,21 +42,11 @@
 	import { Select } from '@ui-kit/core/select';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import { StateStrip } from '@ui-kit/core/state-strip';
-	import {
-		CalendarDays,
-		CircleAlert,
-		Ellipsis,
-		Inbox,
-		LayoutGrid,
-		Rows3,
-		SearchX,
-		Users,
-	} from '@lucide/svelte';
+	import { CalendarDays, CircleAlert, Ellipsis, Inbox, Play, SearchX, Users } from '@lucide/svelte';
 	import * as DropdownMenu from '@ui-kit/core/dropdown-menu';
 	import * as Empty from '@ui-kit/core/empty';
 	import * as Sheet from '@ui-kit/core/sheet';
 	import { toast } from '@ui-kit/core/toast';
-	import * as ToggleGroup from '@ui-kit/core/toggle-group';
 
 	import { linkWith } from '#lib/project.ts';
 	import { taskCanvasHref } from '#lib/canvas/task-stream.ts';
@@ -82,7 +71,7 @@
 	import ItemThumb from './ItemThumb.svelte';
 	import StateWord from './StateWord.svelte';
 	import TaskGrid from './TaskGrid.svelte';
-	import { parseView, QUEUE_VIEW_KEY, type QueueView } from './queue-view.ts';
+	import type { QueueView } from './queue-view.ts';
 	import QuickView from './QuickView.svelte';
 	import JudgeQuestion from './JudgeQuestion.svelte';
 	import SamplingReason from './SamplingReason.svelte';
@@ -137,6 +126,8 @@
 		adjudications = {},
 		droppable = false,
 		sampling = 'off',
+		view = 'list',
+		toLabel = false,
 		onchanged,
 	}: {
 		projectId: string;
@@ -158,6 +149,10 @@
 		droppable?: boolean;
 		/** The project's sampling strategy: whether the table offers its order and each item's reason. */
 		sampling?: SamplingStrategy;
+		/** A list, or the items' pictures. */
+		view?: QueueView;
+		/** Only the items open to the reader's labeling: their claims, and those nobody holds. */
+		toLabel?: boolean;
 		/** Fired after any action that changed items, so the page reads the project again, and this tab (`reload`). */
 		onchanged: () => void;
 	} = $props();
@@ -170,7 +165,11 @@
 	// sort is written into the address.
 	const defaultSort = $derived<Sort>(sampling === 'off' ? 'item' : 'sampling');
 	const query = $derived(readItemQuery(asked ?? page.url.searchParams, defaultSort));
-	const filter = $derived(doorParams(query, me).toString());
+	const filter = $derived.by(() => {
+		const params = doorParams(query, me);
+		if (toLabel && me !== null) params.set('open_to', me);
+		return params.toString();
+	});
 	const read = $derived(
 		pageTasks({
 			projectId,
@@ -281,24 +280,8 @@
 	}
 	const called = (task: TaskDetail): string => nameOf(task) ?? task.source.keys[0] ?? task.task_id;
 
-	/** LIST or GRID, a per-browser preference: a list audits a queue, a grid scans its pictures. */
-	let view = $state<QueueView>('list');
-	onMount(() => {
-		try {
-			view = parseView(localStorage.getItem(QUEUE_VIEW_KEY));
-		} catch {
-			// A browser refusing storage keeps the default.
-		}
-	});
-	function setView(chosen: string): void {
-		const next = parseView(chosen);
-		view = next;
-		try {
-			localStorage.setItem(QUEUE_VIEW_KEY, next);
-		} catch {
-			// Not kept; the view still changes.
-		}
-	}
+	/** The item "Start labeling" opens: one the reader holds already, else the first nobody does. */
+	const first = $derived(tasks.find((t) => !claimable(t)) ?? tasks[0]);
 
 	// QUICK VIEW: one item beside the table, walked with prev/next over this page.
 	let quickId = $state<string | null>(null);
@@ -768,13 +751,12 @@
 				<span class="flex items-center gap-1">
 					<Badge
 						variant="outline"
-						title="one of {consensusN} independent annotations of this item — group {task.replica_of}"
+						title="one of {consensusN} people's separate labels of this item"
 					>
 						{replicaLabel(task)}
 					</Badge>
 					{#if task.replica_of && adjudications[task.replica_of]?.task_id === task.task_id}
-						<Badge title="the manager's canonical pick for group {task.replica_of}">Canonical</Badge
-						>
+						<Badge title="the copy a manager picked">Picked</Badge>
 					{/if}
 				</span>
 			{/if}
@@ -978,7 +960,7 @@
 	</div>
 {/snippet}
 
-{#snippet shownAs()}
+{#snippet acts()}
 	<div class="ml-auto flex shrink-0 items-center gap-2">
 		{#if contributors.length > 0}
 			<Button variant="ghost" size="sm" onclick={() => (peopleOpen = true)}>
@@ -986,12 +968,17 @@
 				<span class="text-xs tabular-nums">{contributors.length}</span>
 			</Button>
 		{/if}
-		<ToggleGroup.Root label="Show as" value={view} onValueChange={setView}>
-			<ToggleGroup.Item value="list" aria-label="List" title="List"><Rows3 /></ToggleGroup.Item>
-			<ToggleGroup.Item value="grid" aria-label="Pictures" title="Pictures"
-				><LayoutGrid /></ToggleGroup.Item
+		{#if toLabel && first}
+			{@const opens = first}
+			<Button
+				size="sm"
+				disabled={busy !== null}
+				title="Open the first of these items on the labeling canvas, as yours"
+				onclick={() => (claimable(opens) ? void annotate(opens) : look(opens))}
 			>
-		</ToggleGroup.Root>
+				<Play class="size-3.5" /> Start labeling
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
@@ -1011,7 +998,7 @@
 					pressed={[...query.states]}
 					onPressedChange={(states) => show({ ...query, states: states as TaskState[] })}
 				/>
-				{@render shownAs()}
+				{@render acts()}
 			</div>
 		{/if}
 		<!-- A filter by person is offered once there is someone to choose. -->
@@ -1117,7 +1104,7 @@
 					</Button>
 				</p>
 			{/if}
-			{#if alike !== null}{@render shownAs()}{/if}
+			{#if alike !== null}{@render acts()}{/if}
 		</div>
 	</div>
 {/snippet}
@@ -1169,7 +1156,9 @@
 					<Empty.Title
 						>{filtering(query)
 							? 'No items match this filter'
-							: 'No items on this page'}</Empty.Title
+							: toLabel
+								? 'Nothing is open to your labeling: every item is held by someone, or finished.'
+								: 'No items on this page'}</Empty.Title
 					>
 				</Empty.Header>
 			</Empty.Root>

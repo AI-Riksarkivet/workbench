@@ -54,7 +54,10 @@
 				{
 					id: 'selection',
 					...said(selection),
-					clear: of === 'query' ? 'Clear the query’s items' : `Clear the ${of} selection`,
+					clear:
+						of === 'query'
+							? 'Clear the query’s items'
+							: `Clear the ${of === 'atlas' ? 'map' : of} selection`,
 					onclear: () => explore.clearMapSelection(),
 				},
 			];

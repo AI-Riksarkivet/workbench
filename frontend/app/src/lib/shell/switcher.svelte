@@ -6,7 +6,7 @@
 	import * as Tooltip from '@ui-kit/core/tooltip';
 	import type { PageNavSwitcher } from './nav-config.ts';
 
-	// The sidebar's switcher of the object a half of the product is about: the design system's combobox, naming the
+	// The sidebar's switcher of the object a place of the menu is about: the design system's combobox, naming the
 	// open one, its list the ones opened lately, and under the list the way to them all. Collapsed to icons, its
 	// trigger is the object's icon alone, named by the rail's own tooltip, still the same combobox and the same list.
 	let { switcher }: { switcher: PageNavSwitcher } = $props();

@@ -101,10 +101,10 @@
 		if (arrival && nav.to?.params?.task !== arrival.taskId) arrival = null;
 	});
 	/** A review pass moves on once the item leaves review: to the first item still waiting in it as the annotator orders
-	 *  it now, one more verdict counted in the address, or, with none left, back to the project's Review tab. The first
+	 *  it now, one more verdict counted in the address, or, with none left, back to the project's items to review. The first
 	 *  waiting, not the decided item's neighbour: an item skipped earlier is still waiting, and an order by the judge
 	 *  changes as items are judged mid-pass, so a neighbour from before the verdict may stand after items still left.
-	 *  The verdict is said on the item the pass moves to, or on the Review tab when it moves to none. */
+	 *  The verdict is said on the item the pass moves to, or on the list to review when it moves to none. */
 	async function moveOn(decided: TaskDetail): Promise<void> {
 		const done = verdictDone(decided.review_action);
 		const said = done ? `${done}: ${name}.` : null;

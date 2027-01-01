@@ -1,5 +1,5 @@
 /**
- * What an action on items is called while it runs and once it is done: the one set of words the Items tab (its row
+ * What an action on items is called while it runs and once it is done: the one set of words the items' table (its row
  * actions and its bulk actions), the Label grid and a review pass's verdict read, so one action reads the same wherever
  * it is offered. A run in progress is told in the present ("Claiming"), a finished action in the past ("Claimed"),
  * naming the item it was done to, or how many items for an action over many.

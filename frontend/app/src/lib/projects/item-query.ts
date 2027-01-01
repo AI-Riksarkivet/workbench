@@ -104,7 +104,7 @@ const pick = <T extends string>(allowed: readonly T[], value: string | null, fal
 	allowed.includes(value as T) ? (value as T) : fallback;
 
 /** The query an address names; a value it cannot honour is left at its default rather than guessed. ``sort`` is the
- *  order an address that names none is in: the project's sampling order on the Items tab while its strategy is on. */
+ *  order an address that names none is in: the project's sampling order while its strategy is on. */
 export function readItemQuery(params: Params, sort: Sort = DEFAULT_QUERY.sort): ItemQuery {
 	const size = Number(params.get('size'));
 	const sizeOk = (PAGE_SIZES as readonly number[]).includes(size);
@@ -218,7 +218,7 @@ export function readPass(params: Params): Pass {
 /** What a pass walks, as a query: your live claims; the labeled work a browse filter names (items whose work holds a
  *  shape or a link, `has_work`: a claim nobody has drawn on is not labeled work); the work in review that someone other
  *  than you submitted, in the judge's order (the items it flagged first, then those it has not read, then those it found
- *  nothing in, each the longest waiting first), so the Review tab and the canvas walking it list one order. The canvas
+ *  nothing in, each the longest waiting first), so To review and the canvas walking it list one order. The canvas
  *  reads it one page around the open item. */
 export function passParams(pass: Pass, query: ItemQuery, me: string | null): URLSearchParams {
 	if (pass === 'label') {
@@ -275,7 +275,7 @@ export function withPassCount(filter: URLSearchParams, count: PassCount): URLSea
 /** The window a review pass's page of still-waiting items (at `offset` in the walk, `waiting` in all) sits in: an
  *  item's place is the verdicts given in the pass plus its place among those still waiting, out of what waited when the
  *  pass started. Robust to another reviewer judging an item meanwhile: that item leaves the walk, so it is neither
- *  counted as done here nor met again, and the pass ends (back at the Review tab) short of its last number; new work
+ *  counted as done here nor met again, and the pass ends (back at To review) short of its last number; new work
  *  sent into review meanwhile grows the total rather than pushing a place past it. */
 export function passWindow(
 	count: PassCount,

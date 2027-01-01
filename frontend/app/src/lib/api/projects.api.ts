@@ -141,6 +141,7 @@ export const pageTasks = query(
 		around,
 		details = true,
 		contributors = false,
+		waiting = false,
 		work = false,
 		judge = false,
 		sampling = false,
@@ -153,6 +154,8 @@ export const pageTasks = query(
 		around?: string;
 		details?: boolean;
 		contributors?: boolean;
+		/** How many items wait for the reader's labeling and review, and how many hold work. */
+		waiting?: boolean;
 		/** With the details, each item's work as a bulk label reads it: its revision and whole-item tags. */
 		work?: boolean;
 		/** With the details, what the project's judge said of each item's submission, and the judge's state. */
@@ -165,6 +168,7 @@ export const pageTasks = query(
 		const params = new URLSearchParams(filter);
 		if (details) params.append('include', 'details');
 		if (contributors) params.append('include', 'contributors');
+		if (waiting) params.append('include', 'waiting');
 		if (work) params.append('include', 'work');
 		if (judge) params.append('include', 'judge');
 		if (sampling) params.append('include', 'sampling');

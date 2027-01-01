@@ -107,7 +107,6 @@ import {
 	draftOf,
 	isFault,
 	orgsOf,
-	projectRolesOf,
 	permissionsOn,
 	changeWorkElsewhere,
 	isWorkElsewhere,
@@ -3737,10 +3736,7 @@ Bun.serve({
 				sub: who.sub,
 				name: who.name,
 				email: who.email,
-				estate_admin: orgsOf(who.sub).some((o) => o.role === 'admin'),
 				orgs: orgsOf(who.sub),
-				projects: projectRolesOf(who.sub),
-				projects_truncated: false,
 			});
 		}
 		// Which tables labels of a dataset were published to, and who worked on them: here the lineage names every table.

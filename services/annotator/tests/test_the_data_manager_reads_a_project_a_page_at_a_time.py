@@ -306,6 +306,16 @@ def test_each_persons_part_is_counted_over_the_whole_project(worked: _Project) -
     assert "details" not in body
 
 
+def test_what_waits_for_a_reader_is_counted_as_the_lists_they_open_would_list_it(worked: _Project) -> None:
+    def waiting(reader: str) -> dict[str, int]:
+        cast(FastAPI, worked.client.app).dependency_overrides[current_subject] = lambda: reader
+        return worked.client.get("/projects/p1/tasks", params={"include": "waiting"}).json()["waiting"]
+
+    # bob holds b-held; ann submitted c-review, d-done and e-back, so c-review waits for anyone but her.
+    assert waiting("bob") == {"to_label": 4, "to_review": 1, "labeled": 4, "labeled_by_reader": 1}
+    assert waiting("ann") == {"to_label": 3, "to_review": 0, "labeled": 4, "labeled_by_reader": 3}
+
+
 def _part(project: _Project, principal: str) -> dict[str, Any]:
     body = project.client.get("/projects/p1/tasks", params={"include": "contributors"}).json()
     return next(c for c in body["contributors"] if c["principal"] == principal)

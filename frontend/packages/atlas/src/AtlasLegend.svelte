@@ -122,15 +122,15 @@
 		if (clusterStats.noise > 0)
 			rows.push({
 				code: -1,
-				text: 'Unclustered',
+				text: 'No group',
 				number: null,
 				color: (isDark ? ATLAS_PALETTE.dark : ATLAS_PALETTE.light).noise,
 				count: clusterStats.noise,
 				frac: 0,
 				faint: true,
 				go: '',
-				select: `Select the unclustered points, ${clusterStats.noise.toLocaleString()}`,
-				hide: 'Hide the unclustered points on the map',
+				select: `Select the points in no group, ${clusterStats.noise.toLocaleString()}`,
+				hide: 'Hide the points in no group on the map',
 				pick: () => void onPickCluster(-1),
 			});
 		return rows;

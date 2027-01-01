@@ -296,8 +296,8 @@
 		<div class="flex flex-col gap-1 text-sm" data-testid="settings-sampling">
 			Sampling
 			<span class="text-muted-foreground text-xs">
-				The order the Items and Label tabs serve the queue in, and what the send dialog proposes. It
-				decides nothing: anyone may still label in any order.
+				The order the items are listed in, and what the send dialog proposes. It decides nothing:
+				anyone may still label in any order.
 			</span>
 			<Select
 				bind:value={() => form.strategy, (v) => edit({ strategy: v as SamplingStrategy })}

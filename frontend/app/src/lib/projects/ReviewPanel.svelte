@@ -34,7 +34,6 @@
 		writeItemQuery,
 		type ItemQuery,
 	} from './item-query.ts';
-	import { reviewRefusal } from '#lib/nav.ts';
 	import { ANNOTATOR_HINT } from './presentation.ts';
 	import { takeVerdict } from './pass-verdict.ts';
 	import type { TaskDetail } from '#lib/api/projects.types.ts';
@@ -52,8 +51,7 @@
 		consensusN?: number;
 	} = $props();
 
-	const refusal = $derived(reviewRefusal(permissions));
-	const mayReview = $derived(refusal === null);
+	const mayReview = $derived(permissions.includes('can_review'));
 	// The last verdict of a pass that came back here with nothing left, said once: taken as the tab opens.
 	const told = untrack(() => takeVerdict(projectId));
 	const query = $derived(readItemQuery(page.url.searchParams));
@@ -134,8 +132,10 @@
 {/snippet}
 
 <section class="flex flex-col gap-3" data-testid="review-panel">
-	{#if refusal !== null}
-		<p class="text-muted-foreground text-sm" data-testid="review-not-yours">{refusal}</p>
+	{#if !mayReview}
+		<p class="text-muted-foreground text-sm" data-testid="review-not-yours">
+			Reviewing is for this project's reviewers and managers.
+		</p>
 	{:else if read?.current && !read.current.ok}
 		<LoadFailure
 			what="The items in review could not be read."
@@ -179,7 +179,7 @@
 		{/if}
 		{#if topUp.failure !== null}
 			<p class={TONE_CLASS.warn} role="alert" data-testid="review-judge">
-				The judge is unavailable: {topUp.failure}
+				The checking model is unavailable: {topUp.failure}
 			</p>
 		{:else if line && listing.matched > 0}
 			<p class={TONE_CLASS[line.tone]} data-testid="review-judge">

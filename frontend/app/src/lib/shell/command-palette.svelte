@@ -7,7 +7,7 @@
 	// The datasets and projects are the lists' own reads, made when the palette first opens and shared with the pages
 	// that show them, so a page never pays for a palette nobody opened. What a source or an organisation does not answer
 	// is missing here and said on its own page.
-	import { Database, FolderKanban } from '@lucide/svelte';
+	import { Database, FolderKanban, House } from '@lucide/svelte';
 	import { BitsConfig } from 'bits-ui';
 	import { Kbd } from '@ui-kit/core/kbd';
 	import { Button } from '@ui-kit/core/button';
@@ -15,6 +15,7 @@
 	import { datasetName, toldApart } from '#lib/dataset-label.ts';
 	import { fetchDatasets } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
+	import { HOME } from '#lib/nav-names.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
 	import { asksForPalette, matching } from './palette.ts';
 	import Keycaps from '@workbench/keys/Keycaps.svelte';
@@ -90,6 +91,7 @@
 		),
 	);
 	const pages = $derived<Place[]>([
+		{ key: 'page home', name: HOME, href: link('/'), icon: House },
 		{ key: 'page datasets', name: 'Datasets', href: link('/datasets'), icon: Database },
 		{ key: 'page projects', name: 'Projects', href: link('/projects'), icon: FolderKanban },
 	]);

@@ -40,7 +40,7 @@ export function pointFacts(
 		group:
 			about !== undefined
 				? valueOf(about) || null
-				: (cluster ?? (points.cluster && !topic ? 'Unclustered' : null)),
+				: (cluster ?? (points.cluster && !topic ? 'No group' : null)),
 		coloured: colouredBy === (about ?? 'cluster'),
 		channels: Object.keys(points.channels ?? {})
 			.filter((name) => name !== about && valueOf(name) !== '')

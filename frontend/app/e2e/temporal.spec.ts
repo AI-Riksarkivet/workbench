@@ -297,7 +297,7 @@ test('a jump past the strip’s view while paused, by a key or the scrubber, mov
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds');
+	await page.goto('/projects/sounds?tab=items');
 	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
 	const canvas = page.getByTestId('temporal-canvas');
 	const clock = page.getByTestId('clock');
@@ -410,7 +410,7 @@ test('Space or an arrow pressed before a recording has been read goes on from it
 	context,
 }) => {
 	await signIn(context, person('Annotator'));
-	await page.goto('/projects/sounds');
+	await page.goto('/projects/sounds?tab=items');
 	const item = page.locator('a[href*="/tasks/sounds-t1"]').first();
 	const canvas = page.getByTestId('temporal-canvas');
 	const clock = page.getByTestId('clock');
@@ -2060,7 +2060,7 @@ test('a video’s item holding a track, left while it opens, as it is drawn and 
 	// One track of two keyframes, so the canvas has a track to stop drawing when it is put away.
 	const rows = [0, 1].map((t) => keyframeRow(`k${t}`, 'trk-0', 20 + t * 10, t * 25));
 	await serveLabels(page, rows, '1/25');
-	await page.goto('/projects/films');
+	await page.goto('/projects/films?tab=items');
 	const item = page.locator('a[href*="/tasks/films-t1"]').first();
 	const frame = page.getByTestId('video-frame');
 	// Each stage of the opening the canvas can be left at: the page shown, the frame's stage made, and the track drawn

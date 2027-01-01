@@ -94,11 +94,11 @@
 {#if groups.length > 0}
 	<Card class="flex flex-col gap-3 p-4" data-testid="adjudication-panel">
 		<div>
-			<h3 class="text-lg">Adjudication</h3>
+			<h3 class="text-lg">Copies</h3>
 			<p class="text-muted-foreground text-xs">
-				Pick the canonical replica per group: the pick is kept on the project with your name. Every
-				copy still publishes, and the published table does not say which was picked. Only accepted
-				work can be canonical.
+				Pick the best copy of each item: the pick is kept on the project with your name. Every copy
+				still publishes, and the published table does not say which was picked. Only accepted work
+				can be picked.
 			</p>
 		</div>
 		{#if notice}
@@ -131,10 +131,7 @@
 						{/if}
 						{#if isCanonical}
 							{#if member.state === 'accepted'}
-								<Badge
-									title="the manager's canonical pick — picked by {personName(current?.by, people)}"
-									>Canonical</Badge
-								>
+								<Badge title="picked by {personName(current?.by, people)}">Picked</Badge>
 							{:else}
 								<!-- The pick's target left `accepted` since it was made. The server voids it on
 								     the state report and the publish refuses it regardless — this names the
@@ -144,7 +141,7 @@
 									title="picked by {personName(
 										current?.by,
 										people,
-									)}, but this replica is no longer accepted — withdraw or re-pick"
+									)}, but this copy is no longer accepted: withdraw or pick again"
 								>
 									Stale pick
 								</Badge>

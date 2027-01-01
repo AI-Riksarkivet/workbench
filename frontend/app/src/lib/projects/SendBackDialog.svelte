@@ -1,5 +1,5 @@
 <script lang="ts">
-	// THE NOTE A REVIEWER SENDS AN ITEM BACK WITH, one form wherever it is written (the Items table, the Label grid, the
+	// THE NOTE A REVIEWER SENDS AN ITEM BACK WITH, one form wherever it is written (the items' table, the grid, the
 	// canvas's side panel). A note typed is never lost by a stray key: Escape, a click outside or Cancel with text in it
 	// asks before discarding it, while an empty form closes at once. A page may ask one more thing beside the note
 	// (`question`: whether a judge's flag was right), which it holds itself.

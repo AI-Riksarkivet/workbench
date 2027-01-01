@@ -412,12 +412,12 @@ export function excerpt(text: string, max = EXCERPT): string {
 
 // ── the view in the address ──────────────────────────────────────────────────────────────────
 
-/** Whose items the grid lists: those open to the reader's labeling, or the work waiting for their review. */
-export const PASSES = ['label', 'review'] as const;
-export type GridPass = (typeof PASSES)[number];
+/** Which items the grid lists: those open to the reader's labeling, or the work waiting for their review. */
+export type GridPass = 'label' | 'review';
 export const GRID_SIZES = [25, 50, 100, 200] as const;
 
 export interface GridQuery {
+	/** The screen's own view (`?tab=`, `item-views.ts`), read here and never written. */
 	pass: GridPass;
 	dataset: string | null;
 	/** A class on the item (the annotator's `label` filter). */
@@ -443,7 +443,7 @@ export const DEFAULT_GRID: GridQuery = {
 	like: null,
 };
 
-const GRID_KEYS = ['pass', 'dataset', 'label', 'page', 'size', 'at', 'queue', 'like'] as const;
+const GRID_KEYS = ['dataset', 'label', 'page', 'size', 'at', 'queue', 'like'] as const;
 /** The longest value the address's text names take, as the annotator bounds its filters. */
 const MAX_TEXT = 512;
 /** The deepest page the address may name: the annotator reads at most 100,000 items deep. */
@@ -461,7 +461,7 @@ export function readGridQuery(params: Params): GridQuery {
 	const sized = (GRID_SIZES as readonly number[]).includes(size) ? size : DEFAULT_GRID.size;
 	const page = Number(params.get('page'));
 	return {
-		pass: params.get('pass') === 'review' ? 'review' : 'label',
+		pass: params.get('tab') === 'review' ? 'review' : 'label',
 		dataset: text(params.get('dataset')),
 		label: text(params.get('label')),
 		page: Number.isInteger(page) && page >= 1 && (page - 1) * sized <= MAX_OFFSET ? page : 1,
@@ -477,7 +477,6 @@ export function writeGridQuery(query: GridQuery, base: Params): URLSearchParams 
 	const out = new URLSearchParams(base.toString());
 	for (const key of GRID_KEYS) out.delete(key);
 	const fields: [string, string | null, string | null][] = [
-		['pass', query.pass, DEFAULT_GRID.pass],
 		['dataset', query.dataset, null],
 		['label', query.label, null],
 		['page', String(query.page), '1'],

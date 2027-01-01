@@ -1,18 +1,18 @@
 import type { Locator, Page } from '@playwright/test';
 import { callsOf, expect, test, person, signIn } from './session';
 import {
-	ANNOTATE,
-	EXPLORE,
-	offered,
+	DATA,
+	HOME,
 	panelRow,
+	openItems,
 	rail,
 	railRow,
 	railState,
-	railSwitch,
 	slid,
 	toggleRail,
+	WORK,
 } from './rail';
-import { footer, openPanel, toolbar } from './panel';
+import { footer, openPanel } from './panel';
 
 // The app's shell on the built app: its one navigation, the rail, and how it follows where the reader is. Run in the
 // `webgpu` project (`playwright.config.ts`), Chromium's new headless mode, where page transitions run as in a person's
@@ -34,11 +34,11 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 	// A project's screen, opened from an item's own page.
 	await page.goto(ITEM);
-	const browse = rail(page).getByRole('link', { name: 'Browse', exact: true });
-	const box = await browse.boundingBox();
+	const settings = rail(page).getByRole('link', { name: 'Settings', exact: true });
+	const box = await settings.boundingBox();
 	if (!box) throw new Error('the row has no box');
-	await browse.click();
-	await expect(page).toHaveURL(/\/projects\/pages\?.*tab=browse/);
+	await settings.click();
+	await expect(page).toHaveURL(/\/projects\/pages\?.*tab=settings/);
 	// What lies over the rail for a moment, as a change of page may, has the row see the pointer leave and come back
 	// though it never moved, and a row that is an icon opens its tooltip at once.
 	const rest = () => page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -49,16 +49,16 @@ test('a rail row’s tooltip does not open over the page its click went to, unde
 		return over;
 	});
 	await rest();
-	await expect(browse).toHaveAttribute('data-state', 'closed');
+	await expect(settings).toHaveAttribute('data-state', 'closed');
 	await cover.evaluate((over) => over.remove());
 	await rest();
-	await expect(browse).toHaveAttribute('data-state', /open/);
+	await expect(settings).toHaveAttribute('data-state', /open/);
 	const shown = page.locator('[data-slot="tooltip-content"]').filter({ visible: true });
 	await expect(shown).toHaveCount(0);
 	// Once the pointer moves on, the rail's names show again on a hover.
 	await page.mouse.move(600, 400);
-	await browse.hover();
-	await expect(shown).toContainText('Browse');
+	await settings.hover();
+	await expect(shown).toContainText('Settings');
 });
 
 /** The rail's tooltip saying `text`, shown now. */
@@ -82,7 +82,7 @@ async function focusedIn(page: Page, name: string): Promise<void> {
 		.toBe(name);
 }
 
-test('a dataset’s sidebar is the switch, the dataset switcher and the panels, each with its icon, and nothing else', async ({
+test('a dataset’s sidebar is the menu, the dataset switcher and the panels, each with its icon, and nothing else', async ({
 	page,
 	context,
 }) => {
@@ -91,9 +91,14 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await toggleRail(page);
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
 
-	// The switch: Explore marked as where the reader is.
-	await expect(railRow(page, EXPLORE)).toHaveAttribute('aria-current', 'true');
-	await expect(railRow(page, ANNOTATE)).not.toHaveAttribute('aria-current');
+	// The menu: Data marked as where the reader is.
+	await expect(rail(page).getByRole('list', { name: 'Places' }).getByRole('link')).toHaveText([
+		HOME,
+		DATA,
+		WORK,
+	]);
+	await expect(railRow(page, DATA)).toHaveAttribute('aria-current', 'true');
+	await expect(railRow(page, WORK)).not.toHaveAttribute('aria-current');
 	// The switcher names the open dataset and its source, its id the tooltip.
 	const switcher = rail(page).getByRole('combobox', { name: 'Dataset' });
 	await expect(switcher).toHaveText(/^\s*Letters\s*Lake\s*$/);
@@ -213,88 +218,12 @@ test('a dataset opened before is chosen from the switcher’s recents, by a clic
 	expect(went.filter((path) => path === '/datasets')).toEqual([]);
 
 	// On the list page nothing is chosen, and the recents are still offered.
-	await railRow(page, EXPLORE).click();
+	await railRow(page, DATA).click();
 	await expect(page).toHaveURL(/\/datasets(\?|$)/);
-	await expect(railRow(page, EXPLORE)).toHaveAttribute('aria-current', 'page');
+	await expect(railRow(page, DATA)).toHaveAttribute('aria-current', 'page');
 	await expect(switcher).toHaveText(/Choose a dataset/);
 	await switcher.click();
 	await expect(options).toHaveText([/^\s*Letters/, /^\s*Maps/]);
-});
-
-test('the sidebar as icons has one switch, the half the reader is in on top: pressed it offers both, and the one chosen is on top', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	// The reader keeps the rail as icons on the lists too.
-	await page.goto('/datasets');
-	await toggleRail(page);
-	await page.goto(LETTERS);
-	const theSwitch = railSwitch(page);
-	await expect(theSwitch).toHaveAccessibleName(`${EXPLORE} · switch to ${ANNOTATE}`);
-	await expect(railRow(page, EXPLORE)).toHaveCount(0);
-	await expect(railRow(page, ANNOTATE)).toHaveCount(0);
-	await theSwitch.hover();
-	await expect(tooltip(page, `${EXPLORE} · switch to ${ANNOTATE}`)).toBeVisible();
-
-	// Both are offered, the one the reader is in marked, and nothing lies over them.
-	await theSwitch.click();
-	await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText([
-		new RegExp(`^\\s*${EXPLORE}\\s`),
-		new RegExp(`^\\s*${ANNOTATE}\\s`),
-	]);
-	await expect(offered(page, EXPLORE)).toHaveAttribute('aria-current', 'true');
-	await expect(offered(page, ANNOTATE)).not.toHaveAttribute('aria-current');
-	await expect(tooltip(page, 'switch to')).toHaveCount(0);
-
-	await offered(page, ANNOTATE).click();
-	await expect(page).toHaveURL(/\/projects(\?|$)/);
-	await expect(page.getByRole('menu')).toHaveCount(0);
-	await expect(theSwitch).toHaveAccessibleName(`${ANNOTATE} · switch to ${EXPLORE}`);
-	await expect(tooltip(page, 'switch to')).toHaveCount(0);
-
-	// By the keyboard alone, and with a modifier into a tab of its own.
-	await theSwitch.focus();
-	await page.keyboard.press('Enter');
-	await expect(offered(page, EXPLORE)).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(/\/datasets(\?|$)/);
-	await expect(theSwitch).toHaveAccessibleName(`${EXPLORE} · switch to ${ANNOTATE}`);
-	for (const ask of [
-		(half: Locator) => half.click({ modifiers: ['ControlOrMeta'] }),
-		(half: Locator) => half.press('ControlOrMeta+Enter'),
-	]) {
-		await theSwitch.click();
-		const opened = context.waitForEvent('page');
-		await ask(offered(page, ANNOTATE));
-		const tab = await opened;
-		await expect(tab).toHaveURL(/\/projects(\?|$)/);
-		await tab.close();
-		await expect(page).toHaveURL(/\/datasets(\?|$)/);
-	}
-});
-
-test('the sidebar opened or collapsed by its key keeps the focus on the half the reader is in, and shuts the menu that offered both', async ({
-	page,
-	context,
-}) => {
-	await signIn(context, person('Ada'));
-	await page.goto(LETTERS);
-	await railSwitch(page).press('Enter');
-	await expect(offered(page, EXPLORE)).toBeFocused();
-
-	await page.keyboard.press('ControlOrMeta+b');
-	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
-	await expect(page.getByRole('menu')).toHaveCount(0);
-	await expect(railRow(page, EXPLORE)).toBeFocused();
-	await page.keyboard.press('ControlOrMeta+b');
-	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
-	await expect(railSwitch(page)).toBeFocused();
-
-	// Its name, shown for the focus, lies over the header's own button beside it, which a press still reaches.
-	await expect(tooltip(page, 'switch to')).toBeVisible();
-	await toggleRail(page);
-	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
 });
 
 test('a dataset’s panels are named where the window has the room and are icons where it has not, each saying what it is for on a hover, until the reader chooses', async ({
@@ -309,18 +238,17 @@ test('a dataset’s panels are named where the window has the room and are icons
 	const why = 'The tables, their columns and how they join';
 	await schema.hover();
 	await expect(tooltip(page, why)).toHaveText(why);
-	// What a row is for lies over the panel beside it, whose control under it a press still reaches.
-	const filters = toolbar(page, 'Results').getByRole('button', { name: 'Filters', exact: true });
-	const control = (await filters.boundingBox())!;
+	// What a row is for lies over the panel beside it, and takes no press meant for what is under it.
 	await panelRow(page, 'Results').hover();
 	const said = tooltip(page, 'Search the items and list them');
 	await expect(said).toBeVisible();
-	const over = (await said.boundingBox())!;
-	const middle = control.y + control.height / 2;
-	expect(control.x + control.width / 2).toBeLessThan(over.x + over.width);
-	expect(Math.abs(over.y + over.height / 2 - middle)).toBeLessThan(over.height / 2);
-	await page.mouse.click(control.x + control.width / 2, middle);
-	await expect(filters).toHaveAttribute('aria-expanded', 'true');
+	expect(
+		await said.evaluate((el) => {
+			const { x, y, width, height } = el.getBoundingClientRect();
+			const under = document.elementFromPoint(x + width / 2, y + height / 2);
+			return { ofTheTooltip: el.contains(under), ofTheDock: under?.closest('main') !== null };
+		}),
+	).toEqual({ ofTheTooltip: false, ofTheDock: true });
 	// A plain table's items are its rows, which are not searched.
 	await page.goto('/datasets/archive~field%24survey');
 	await expect(rail(page).getByRole('list', { name: 'All rows' })).toBeVisible();
@@ -347,7 +275,7 @@ test('a dataset’s panels are named where the window has the room and are icons
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 });
 
-test('the sidebar as icons is the switch, the switcher and the panels, each named by its tooltip, and the reader’s own choice holds on that kind of page, across a reload', async ({
+test('the sidebar as icons is the menu, the switcher and the panels, each named by its tooltip, and the reader’s own choice holds on that kind of page, across a reload', async ({
 	page,
 	context,
 }) => {
@@ -357,7 +285,9 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	await page.goto('/datasets/lake~acme%24notes');
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 
-	// As icons, every row keeps its name; a panel the dataset cannot feed says why on a hover.
+	// As icons, every row keeps its name, which a hover shows; a panel the dataset cannot feed says why on a hover.
+	await railRow(page, WORK).hover();
+	await expect(tooltip(page, WORK)).toBeVisible();
 	const graph = rail(page).locator('[aria-disabled="true"]', { hasText: 'Graph' });
 	await graph.hover();
 	await expect(tooltip(page, 'Graph')).toContainText(
@@ -370,7 +300,7 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	await expect(tooltip(page, 'Dataset: Notes · Lake')).toBeVisible();
 	await page.mouse.move(800, 500);
 	await expect(tooltip(page, 'Dataset: Notes · Lake')).toHaveCount(0);
-	await railSwitch(page).focus();
+	await railRow(page, WORK).focus();
 	await page.keyboard.press('Tab');
 	await expect(switcher).toBeFocused();
 	await expect(tooltip(page, 'Dataset: Notes · Lake')).toBeVisible();
@@ -385,7 +315,7 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
 	// Collapsed by hand on a page that starts it open, it stays collapsed on such pages after a reload, and the
 	// datasets keep their own choice.
-	await railRow(page, EXPLORE).click();
+	await railRow(page, DATA).click();
 	await expect(page).toHaveURL(/\/datasets(\?|$)/);
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
 	await toggleRail(page);
@@ -395,7 +325,7 @@ test('the sidebar as icons is the switch, the switcher and the panels, each name
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
 });
 
-test('a project’s sidebar is the switch, the project switcher with its recents and the six screens, the one shown marked, and one the reader may not use disabled with why', async ({
+test('a project’s sidebar is the menu, the project switcher with its recents and the screens, the one shown marked', async ({
 	page,
 	context,
 	consoleGuard,
@@ -404,44 +334,22 @@ test('a project’s sidebar is the switch, the project switcher with its recents
 	await page.goto('/projects/letters');
 	await expect(rail(page).getByRole('combobox', { name: 'Project' })).toHaveText(/Letters/);
 	await page.goto('/projects/sorting');
-	await expect(railRow(page, ANNOTATE)).toHaveAttribute('aria-current', 'true');
+	await expect(railRow(page, WORK)).toHaveAttribute('aria-current', 'true');
 	const switcher = rail(page).getByRole('combobox', { name: 'Project' });
 	await expect(switcher).toHaveText(/Sorting/);
 	const rows = rail(page).getByRole('list', { name: 'Screens' });
-	await expect(rows.getByRole('listitem')).toHaveText([
-		/Items/,
-		/Label/,
-		/Browse/,
-		/Review/,
-		/Settings/,
-		/Publish/,
-	]);
-	await expect(rows.getByRole('listitem').locator('svg')).toHaveCount(6);
+	await expect(rows.getByRole('listitem')).toHaveText([/Items/, /Settings/, /Publish/]);
+	await expect(rows.getByRole('listitem').locator('svg')).toHaveCount(3);
 	await expect(rows.getByRole('link', { name: 'Items' })).toHaveAttribute('aria-current', 'page');
 
-	await rows.getByRole('link', { name: 'Browse' }).click();
+	// Whichever way the items are looked at, they are the one row; a review is not offered to who may give none.
+	const views = page.getByRole('radiogroup', { name: 'Which items' }).getByRole('radio');
+	await expect(views).toHaveText([/^To label/, /^Labeled/, /^All/]);
+	await openItems(page, 'Labeled');
 	await expect(page).toHaveURL(/tab=browse/);
-	await expect(page.getByRole('heading', { level: 2, name: 'Browse' })).toBeVisible();
-	await expect(rows.getByRole('link', { name: 'Browse' })).toHaveAttribute('aria-current', 'page');
-
-	// An annotator reviews nothing: the row is no link, and says why as the Review screen does, on a hover and on the
-	// keyboard's focus, named or as icons.
-	await expect(rows.getByRole('link', { name: 'Review' })).toHaveCount(0);
-	const review = rows.locator('[aria-disabled="true"]', { hasText: 'Review' });
-	await expect(review).toHaveAccessibleDescription(
-		"Reviewing is for this project's reviewers and managers.",
-	);
-	const reviewing = "Not available: Reviewing is for this project's reviewers and managers.";
-	await review.hover();
-	await expect(tooltip(page, reviewing)).toBeVisible();
-	await page.mouse.move(800, 500);
-	await expect(tooltip(page, reviewing)).toHaveCount(0);
-	await review.focus();
-	await expect(tooltip(page, reviewing)).toBeVisible();
-	await toggleRail(page);
-	await review.hover();
-	await expect(tooltip(page, 'Review')).toContainText(reviewing);
-	await toggleRail(page);
+	await expect(rows.getByRole('link', { name: 'Items' })).toHaveAttribute('aria-current', 'page');
+	await rows.getByRole('link', { name: 'Settings' }).click();
+	await expect(page.getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible();
 
 	// The project opened before is a recent, chosen from the switcher.
 	await switcher.click();
@@ -474,9 +382,8 @@ test('a project’s sidebar is the switch, the project switcher with its recents
 	await page.keyboard.press('Escape');
 	await page.unrouteAll();
 
-	// Its address opened directly shows the screen's own refusal, named as the row names it.
+	// A review's address opened directly says whose it is.
 	await page.goto('/projects/sorting?tab=review');
-	await expect(page.getByRole('heading', { level: 2, name: 'Review' })).toBeVisible();
 	await expect(page.getByTestId('review-not-yours')).toHaveText(
 		"Reviewing is for this project's reviewers and managers.",
 	);
@@ -500,10 +407,6 @@ test('the command palette goes from any page to a screen, a recent place or any 
 	await page.keyboard.press('Control+k');
 	const palette = page.getByRole('dialog', { name: 'Go to' });
 	await expect(palette.getByRole('option', { name: 'Settings' })).toBeVisible();
-	await expect(palette.getByRole('option', { name: /^Review/ })).toHaveAttribute(
-		'aria-disabled',
-		'true',
-	);
 	await page.keyboard.press('Escape');
 	await expect(palette).toHaveCount(0);
 	await expect(opener).toBeFocused();

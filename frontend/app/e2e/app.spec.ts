@@ -42,32 +42,18 @@ for (const name of ['Ada', 'Labeler'])
 		expect(calls).toContainEqual({ service: 'annotator', method: 'GET', path: '/me', status: 200 });
 	});
 
-// Where a sign-in at the root lands is read from the person's project roles in `GET /me` (`e2e/mock-projects.ts`), one
-// case per way out of `#lib/landing.ts`: Ada holds no working role, Steward administers an organisation (with no
-// projects) and labels elsewhere, and Reviewer reviews, so each opens on the datasets; Labeler labels in one project and
-// opens on its queue, and Outsider, in no organisation, labels in two of different organisations and opens on the
-// projects, which lists both. Labeler signs in at a path naming no page, which the sign-in sends to the root.
-for (const [name, start, landing, heading, listed] of [
-	['Ada', '/', '/datasets', 'Datasets', []],
-	['Steward', '/', '/datasets', 'Datasets', []],
-	['Reviewer', '/', '/datasets', 'Datasets', []],
-	['Labeler', '/no-such-page', '/projects/letters', 'Letters', []],
-	['Outsider', '/', '/projects', 'Projects', ['Letters', 'Charters']],
-] as const)
-	test(`a sign-in lands where the person's roles say: ${name} on ${landing}`, async ({
-		page,
-		context,
-	}) => {
-		await signIn(context, person(name));
+test('someone in no organisation finds the projects they label in, in other people’s organisations, on the projects page', async ({
+	page,
+	context,
+}) => {
+	await signIn(context, person('Outsider'));
 
-		await page.goto(start);
+	await page.goto('/projects');
 
-		await expect(page).toHaveURL(`${EDGE}${landing}`);
-		await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
-		const elsewhere = page.getByRole('list', { name: 'Projects you label in elsewhere' });
-		for (const title of listed)
-			await expect(elsewhere.getByRole('link', { name: new RegExp(title) })).toBeVisible();
-	});
+	const elsewhere = page.getByRole('list', { name: 'Projects you label in elsewhere' });
+	for (const title of ['Letters', 'Charters'])
+		await expect(elsewhere.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+});
 
 test('every call carries a DPoP proof for exactly that request, and a proof is good once', async ({
 	page,

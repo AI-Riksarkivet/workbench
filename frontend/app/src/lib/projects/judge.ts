@@ -75,7 +75,7 @@ export async function judgeEach(
  * THE ASKS AFTER A SUBMIT: one queue for the page, so a bulk submit of many items asks the judge at most `IN_FLIGHT` at
  * a time rather than all at once. While it holds asks it reads once per project whether that project names a judge, and
  * asks only for items of one that does. Nothing here is waited for or said: an ask that fails leaves its item unread,
- * which the Review tab asks about.
+ * which To review asks about.
  */
 export class SubmitAsks {
 	readonly #waiting: TaskDetail[] = [];
@@ -134,7 +134,7 @@ const submitAsks = new SubmitAsks(
 );
 
 /** Ask the project's judge about ``task`` in the background after its submit, if it landed in review. The submit never
- *  waits for it, and its failure is not said: the Review tab asks about every item still unread. */
+ *  waits for it, and its failure is not said: To review asks about every item still unread. */
 export function askJudgeAfterSubmit(task: TaskDetail): void {
 	submitAsks.add(task);
 }

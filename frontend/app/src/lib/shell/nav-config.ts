@@ -3,7 +3,7 @@ import type { Database } from '@lucide/svelte';
 /** All lucide icons share one component signature, so any icon's type fits. */
 export type IconComponent = typeof Database;
 
-/** One row of the sidebar: one of the two halves of the product, or one of the open object's panels or screens. */
+/** One row of the sidebar: one of the menu's places, or one of the open object's panels or screens. */
 export type PageNavLeaf = {
 	title: string;
 	/** ABSOLUTE, domain-relative href (e.g. /catalog/tables), query included. */
@@ -16,7 +16,7 @@ export type PageNavLeaf = {
 	 *  what the page told the nav. */
 	match: (p: string) => boolean;
 	/** What `aria-current` says on an active row: `page` (the default) for the page itself, `true` for one of several
-	 *  things current on it (each panel shown) or for the half of the product the page is in. */
+	 *  things current on it (each panel shown) or for the place of the menu the page is in. */
 	current?: 'page' | 'true';
 	/** How an active row is marked: the sidebar's fill (the default), for where the reader is; or `quiet`, the bar
 	 *  alone, for one of several things current on the page (each panel in front). */
@@ -25,7 +25,7 @@ export type PageNavLeaf = {
 	key?: string;
 	/** The row's own icon: no two rows of one list share one, since the icons are all the rail shows collapsed. */
 	icon: IconComponent;
-	/** What it is for, in a few words: said in the row's tooltip, in the command palette and where the halves are offered. */
+	/** What it is for, in a few words: said in the row's tooltip, and in the command palette. */
 	about?: string;
 	/** WHY this row cannot be opened by the current identity — one plain sentence, or absent when it can.
 	 *
@@ -56,7 +56,7 @@ export type PageNavPlace = {
 	href: string;
 };
 
-/** The switcher of the object a half of the product is about (a dataset, a project): the one open, and the ones
+/** The switcher of the object a place of the menu is about (a dataset, a project): the one open, and the ones
  *  opened lately in this browser, each navigated to when chosen. */
 export type PageNavSwitcher = {
 	/** What it switches (`Dataset`): the combobox's name. */
@@ -79,11 +79,10 @@ export type PageNavSwitcher = {
 	all: { title: string; href: string };
 };
 
-/** The sidebar, on three levels: the halves of the product, the switcher of the object the half is about, and that
- *  object's panels or screens. */
+/** The sidebar, on three levels: the menu's places, the switcher of the object the one open is about, and that object's
+ *  panels or screens. */
 export type PageNav = {
-	/** The halves of the product, under their list's name. */
-	halves: { label: string; items: PageNavLeaf[] };
+	places: PageNavLeaf[];
 	switcher: PageNavSwitcher | null;
 	rows: PageNavRows | null;
 };

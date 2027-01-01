@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from annotator.judgement import Judgement
 from annotator.projects.models import AnnotationProject, Draft, SamplingStrategy, Task
 from annotator.sampling import ItemSampling
-from annotator.state.task_query import Contributor, ItemWork
+from annotator.state.task_query import Contributor, ItemWork, Waiting
 
 
 class LegalEvent(BaseModel):
@@ -170,6 +170,8 @@ class TaskListing(BaseModel):
     #: The datasets the project's items come from (what the filter by dataset offers).
     datasets: list[str] = Field(default_factory=list)
     contributors: list[Contributor] = Field(default_factory=list)
+    #: What of the project waits for the caller, with `include=waiting`.
+    waiting: Waiting | None = None
     judge: JudgeState | None = None
     sampling: SamplingState | None = None
     #: Each principal this answer names → the name they last wrote under (`annotator.people`), where one is kept.

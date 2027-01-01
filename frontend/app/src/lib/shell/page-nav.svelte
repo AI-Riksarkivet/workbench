@@ -4,22 +4,17 @@
 	import { useSidebar } from '@ui-kit/core/sidebar';
 	import { currentOf, REST_MS, type PageNavLeaf } from './nav-config.ts';
 
-	// One list of the sidebar's rows: the halves of the product, or the open object's panels or screens. Each row is
+	// One list of the sidebar's rows: the menu's places, or the open object's panels or screens. Each row is
 	// its icon and its name, and its tooltip what it is for, or why it cannot be opened; collapsed to icons, the tooltip
-	// leads with the name, which stays the row's accessible name. `hints` off leaves the tooltip to the icons and to the
-	// rows that cannot be opened.
+	// leads with the name, which stays the row's accessible name.
 	let {
 		pathname = '',
 		items,
 		label,
-		hints = true,
-		class: className = '',
 	}: {
 		pathname?: string;
 		items: PageNavLeaf[];
 		label: string;
-		hints?: boolean;
-		class?: string;
 	} = $props();
 
 	const sidebar = useSidebar();
@@ -66,7 +61,7 @@
 
 <svelte:window onpointermove={moved} />
 
-<Sidebar.Menu aria-label={label} class={className}>
+<Sidebar.Menu aria-label={label}>
 	{#each items as leaf (keyOf(leaf))}
 		{@const said = leaf.unavailable ? `Not available: ${leaf.unavailable}` : leaf.about}
 		{#snippet tooltip()}
@@ -79,7 +74,7 @@
 			<Sidebar.MenuButton
 				tooltipContent={tooltip}
 				tooltipContentProps={{
-					hidden: !icons && !(said && (hints || leaf.unavailable)),
+					hidden: !icons && !said,
 					class: quiet?.key === keyOf(leaf) ? 'hidden' : '',
 				}}
 				tooltipProps={{

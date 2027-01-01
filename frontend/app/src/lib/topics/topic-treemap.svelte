@@ -196,7 +196,7 @@
 											? ' (click to zoom in)'
 											: interactive
 												? ' (click to show results)'
-												: ' (unclustered)'}</title
+												: ' (no topic)'}</title
 									>
 									<rect
 										x={node.x0}

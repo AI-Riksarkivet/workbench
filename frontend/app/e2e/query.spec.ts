@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { callsOf, expect, person, signIn, test } from './session';
 import { footer, openMore, openPanel, shown, toolbar } from './panel';
 import { popOut } from './popout';
-import { EXPLORE, rail, switchTo } from './rail';
+import { DATA, rail, railRow } from './rail';
 import { BIG, FOREVER, NONE } from './mock-query';
 
 // A read-only query of the open dataset, as a panel of its dock (`#lib/dock/panels/QueryPanel.svelte`): here in SQL, and in
@@ -383,7 +383,7 @@ test('the query and its answer stay as the panel is popped out, where it runs as
 	await popup.close();
 	await expect(editor(page)).toHaveText(NONE);
 
-	await switchTo(page, EXPLORE);
+	await railRow(page, DATA).click();
 	await page.getByRole('link', { name: /maps/i }).first().click();
 	await expect(page).toHaveURL(/maps/);
 	await page.goBack();

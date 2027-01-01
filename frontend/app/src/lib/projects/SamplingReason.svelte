@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Why an item stands where it does in a list the project's sampling orders (ADR 0034), the same on the Label tab, the
+	// Why an item stands where it does in a list the project's sampling orders (ADR 0034), the same on the grid, the
 	// items table and the quick view: what placed it there (the model's doubt, or how unlike the labelled items it is),
 	// that the model proposed nothing, or that it has no number yet, with who scored or measured it and when in a tooltip
 	// and in the chip's accessible name, so it is read without a pointer (or as text, `detailed`, in the quick view); and

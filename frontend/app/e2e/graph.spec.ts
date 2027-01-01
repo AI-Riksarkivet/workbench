@@ -833,7 +833,7 @@ test('the rows of what an entity relates to are listed from its detail, lit in t
 	await expect(page).not.toHaveURL(/entity=/);
 	await expect(shown(page, 'Map')).toHaveText('60 points');
 	await expect.poll(() => summed(legend)).toBe(60);
-	await legend.getByRole('button', { name: /^Select cluster #0, / }).click();
+	await legend.getByRole('button', { name: /^Select Group 0, / }).click();
 	await expect(shown(page, 'Map')).toHaveText('60 points · 20 selected');
 	await expect.poll(() => summed(legend)).toBe(20);
 	await page.getByRole('tab', { name: 'Graph' }).click();

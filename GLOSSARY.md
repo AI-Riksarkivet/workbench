@@ -423,32 +423,38 @@ _Avoid_: reinforcement learning (no policy or reward is involved), retraining (t
 
 ### Screens
 
+**Home**:
+Where a person lands after signing in: the items that wait for them in each project, the publishes running or failed, and
+where they were last.
+_Lives in_: `/`; `#lib/home`; `GET /waiting`.
+_Avoid_: dashboard, inbox, start page
+
 **Canvas**:
 The page where one task's item is labelled: a picture, a recording or film on one time line, or a text.
 _Lives in_: `/projects/[project]/tasks/[task]`; `#lib/canvas`.
 _Avoid_: editor, labeling page
 
 **Items**:
-A project's tab that lists, filters, sorts and pages its items, with counts per state and per person and actions on many
-at once.
-_Lives in_: `DataManager.svelte`; `GET /projects/{id}/tasks`.
+A project's screen of what is labeled in it, looked at four ways, each with its count: To label, To review, Labeled and
+All. All lists, filters, sorts and pages them, with counts per state and per person and actions on many at once.
+_Lives in_: `ItemsScreen.svelte`, `DataManager.svelte`; `GET /projects/{id}/tasks`.
 _Avoid_: data manager (the code's name), queue, task list
 
 **Label grid**:
-A project's Label tab: a keyboard grid of the items open to the reader, labelled with tags by digit, many at a time,
+A project's items as pictures: a keyboard grid of those open to the reader, labelled with tags by digit, many at a time,
 one save per item, undone on the server.
 _Lives in_: `LabelGrid.svelte`, `label-grid.ts`, `label-run.ts`.
 _Avoid_: bulk grid, bulk screen
 
 **Browse**:
-A project's tab, and the read-only pass over the items that hold work, opened on the canvas.
+The read-only pass over a project's items that hold work (Labeled, on a screen), opened on the canvas.
 _Lives in_: `?pass=browse`; `BrowsePanel.svelte`.
 _Avoid_: gallery
 
 **Review pass**:
 A reviewer's walk through the items waiting for review, one at a time on the canvas, with a verdict on each by button
 or key.
-_Lives in_: `?pass=review`; the Review tab.
+_Lives in_: `?pass=review`; the project's To review (`?tab=review`).
 _Avoid_: review queue
 
 **Verdict**:

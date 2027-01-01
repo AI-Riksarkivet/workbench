@@ -21,6 +21,7 @@ from annotator.api.v1.endpoints.sampling import project_router as sampling_proje
 from annotator.api.v1.endpoints.sampling import router as sampling_router
 from annotator.api.v1.endpoints.tasks import router as tasks_router
 from annotator.api.v1.endpoints.views import router as views_router
+from annotator.api.v1.endpoints.waiting import router as waiting_router
 
 
 router = APIRouter()
@@ -40,5 +41,6 @@ for r in (
     views_router,
     published_router,
     descriptors_router,
+    waiting_router,
 ):
     router.include_router(r)

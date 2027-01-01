@@ -1,18 +1,15 @@
 <script lang="ts">
 	/**
-	 * One project, in six screens chosen by the address (`?tab=`, each screen's filters beside it) from the sidebar's rows of
-	 * the project, the chosen one named by its heading: its items (the data
-	 * manager, `DataManager.svelte`), labelling many of the items open to the reader at once (the grid, `LabelGrid.svelte`:
-	 * a screen of its own, because it lists the reader's own work rather than the project's, and its keys are its own), browsing its labeled work, reviewing what waits for the reader, its settings
-	 * (what is labeled, the review and claim rules, who holds which role) and its publish. The annotator filters, counts
-	 * and pages every list; the page reads the project and each person's part over all its items, and reads them again
-	 * after every action.
+	 * One project, in three screens chosen by the address (`?tab=`, each screen's filters beside it) from the sidebar's
+	 * rows of the project: its items, whichever way they are looked at (`ItemsScreen.svelte`), its settings (what is
+	 * labeled, the review and claim rules, who holds which role) and its publish. The annotator filters, counts and pages
+	 * every list; the page reads the project and its counts, and reads them again after every action.
 	 *
 	 * What the reader may do comes with the project's read (`permissions`, from the workbench's store): an action the
 	 * reader's role does not allow is not offered, and the door refuses it regardless.
 	 */
 	import { who } from '#lib/shell/who.svelte.ts';
-	import { isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
+	import { choosable, isTree, placesOf, standing } from '#lib/labels/class-tree.ts';
 	import { page } from '$app/state';
 	import { linkWith } from '#lib/project.ts';
 	import { Badge } from '@ui-kit/core/badge';
@@ -37,14 +34,13 @@
 	import PublishPanel from '#lib/projects/PublishPanel.svelte';
 	import ExportsPanel from '#lib/projects/ExportsPanel.svelte';
 	import SendItemsDialog from '#lib/projects/SendItemsDialog.svelte';
-	import DataManager from '#lib/projects/DataManager.svelte';
-	import LabelGrid from '#lib/projects/LabelGrid.svelte';
-	import BrowsePanel from '#lib/projects/BrowsePanel.svelte';
-	import ReviewPanel from '#lib/projects/ReviewPanel.svelte';
+	import ItemsScreen from '#lib/projects/ItemsScreen.svelte';
 	import SettingsPanel from '#lib/projects/SettingsPanel.svelte';
 	import ModelOutcomes from '#lib/projects/ModelOutcomes.svelte';
 	import { ANNOTATOR_HINT, eventLabel, PROJECT_EVENT_DONE } from '#lib/projects/presentation.ts';
 	import { templateById } from '#lib/projects/templates.ts';
+	import { shownAs, viewAsked } from '#lib/projects/item-views.ts';
+	import { gridClasses } from '#lib/projects/label-grid.ts';
 	import { told } from '#lib/told.ts';
 	import type { LegalEvent } from '#lib/api/projects.types.ts';
 	import LoadFailure from '#lib/shell/load-failure.svelte';
@@ -60,9 +56,11 @@
 	const me = $derived(who.me?.sub ?? null);
 
 	const detailRead = $derived(fetchProject({ projectId }));
-	// The project's index and each person's part over every item: the counts and names the screens share. Each screen reads
+	// The project's index, what waits for the reader and each person's part: the counts and names the screens share. Each screen reads
 	// its own page of items.
-	const contributorsRead = $derived(pageTasks({ projectId, details: false, contributors: true }));
+	const contributorsRead = $derived(
+		pageTasks({ projectId, details: false, contributors: true, waiting: true }),
+	);
 	const answer = $derived(detailRead.current);
 	const detail = $derived(answer?.ok ? answer.data : null);
 	const contributors = $derived(
@@ -79,26 +77,14 @@
 	const classes = $derived(standing(detail?.project.ontology.classes ?? []));
 	const places = $derived(placesOf(classes));
 
-	// The open tab's panel, which holds its own reads (a page of items, a list), read again with the page's.
-	let manager = $state<DataManager | undefined>();
-	let labeler = $state<LabelGrid | undefined>();
-	let browser = $state<BrowsePanel | undefined>();
-	let reviewer = $state<ReviewPanel | undefined>();
-
-	/** Read again the open tab's own reads (a page of items, a list); with `members` false, not the project's people,
-	 *  whom a change of an item's work cannot alter. */
-	function reloadPanel(members = true): void {
-		manager?.reload(members);
-		labeler?.reload();
-		browser?.reload();
-		reviewer?.reload();
-	}
+	// The items' screen holds its own reads (a page of items, a list), read again with the page's.
+	let items = $state<ItemsScreen | undefined>();
 
 	/** Read again everything the page shows: the project, each person's part, and the open tab's own reads. */
 	function refresh(): void {
 		void detailRead.refresh();
 		void contributorsRead.refresh();
-		reloadPanel();
+		items?.reload();
 	}
 
 	// LIVE (ADR 0040): what another person does in the project is told as it happens, and the page reads again what it
@@ -115,7 +101,7 @@
 				void detailRead.reread();
 				void contributorsRead.reread();
 			}
-			reloadPanel(all);
+			items?.reload(all);
 		});
 		const stop = feed.listen((event) => reads.add(event.kind === 'draft' ? 'work' : 'all'));
 		return () => {
@@ -133,7 +119,7 @@
 		returnedAt = Date.now();
 		void detailRead.reread();
 		void contributorsRead.reread();
-		reloadPanel();
+		items?.reload();
 	}
 
 	// THE ADDRESS IS THE VIEW: the screen is `?tab=`, and each screen's filters ride beside it (`item-query.ts`). The
@@ -145,6 +131,15 @@
 	);
 	/** The chosen screen's name, which heads it: the sidebar's row for it says the same. */
 	const screenTitle = $derived(PROJECT_SCREENS.find((entry) => entry.id === tab)?.title ?? '');
+	/** The labeling grid says the instructions itself. */
+	const instructed = $derived(
+		viewAsked(page.url.searchParams) === 'label' &&
+			shownAs(
+				page.url.searchParams,
+				'label',
+				gridClasses(choosable(classes), new Map()).labels.length > 0,
+			) === 'grid',
+	);
 	const TAB_CLASS = 'flex min-w-0 flex-col gap-5';
 
 	// Past `frozen` a publish is being prepared against the answer set, so nothing may still change what this project
@@ -272,7 +267,7 @@
 				{project}
 				{name}
 				screen={screenTitle}
-				instructed={tab === 'label'}
+				{instructed}
 				permissions={detail.permissions}
 				{authorizationOff}
 				events={headerEvents}
@@ -295,62 +290,16 @@
 			     header, beside the project's. -->
 			<section class="flex min-w-0 flex-col" aria-labelledby="project-screen">
 				{#if tab === 'items'}
-					<div class={TAB_CLASS}>
-						<DataManager
-							bind:this={manager}
-							{projectId}
-							permissions={detail.permissions}
-							droppable={stillMutable && held.has('can_manage')}
-							{classes}
-							contributors={contributors?.contributors ?? []}
-							contributorPeople={contributors?.people ?? {}}
-							{me}
-							consensusN={project.consensus_n ?? 1}
-							adjudications={project.adjudications ?? {}}
-							sampling={project.sampling}
-							onchanged={refresh}
-						/>
-					</div>
-				{/if}
-
-				{#if tab === 'label'}
-					<div class={TAB_CLASS}>
-						<LabelGrid
-							bind:this={labeler}
-							{projectId}
-							permissions={detail.permissions}
-							{me}
-							classes={project.ontology.classes}
-							instructions={project.instructions}
-							sampling={project.sampling}
-							onchanged={refresh}
-						/>
-					</div>
-				{/if}
-
-				{#if tab === 'browse'}
-					<div class={TAB_CLASS}>
-						<BrowsePanel
-							bind:this={browser}
-							{projectId}
-							permissions={detail.permissions}
-							{me}
-							{classes}
-							consensusN={project.consensus_n ?? 1}
-						/>
-					</div>
-				{/if}
-
-				{#if tab === 'review'}
-					<div class={TAB_CLASS}>
-						<ReviewPanel
-							bind:this={reviewer}
-							{projectId}
-							permissions={detail.permissions}
-							{me}
-							consensusN={project.consensus_n ?? 1}
-						/>
-					</div>
+					<ItemsScreen
+						bind:this={items}
+						{project}
+						permissions={detail.permissions}
+						{me}
+						counted={contributors}
+						unanswered={contributorsRead.current?.ok === false}
+						droppable={stillMutable && held.has('can_manage')}
+						onchanged={refresh}
+					/>
 				{/if}
 
 				{#if tab === 'settings'}

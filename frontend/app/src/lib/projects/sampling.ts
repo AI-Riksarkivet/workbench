@@ -1,7 +1,7 @@
 /**
  * Sampling on a project's lists (ADR 0034): what each item's reason says, what the line over a list says of the
  * project's sampling, and the asks that score the items a list holds that no model has scored yet. A strategy decides
- * nothing: it orders the queue the Items and Label tabs serve, and a person may still label in any order.
+ * nothing: it orders the project's items wherever they are listed, and a person may still label in any order.
  *
  * WHAT STOPS AN ASK. A model that cannot answer (the endpoint failed, is unavailable or timed out: 502, 503, 504) or a
  * project whose sampling was turned off meanwhile (409 `no-sampling`) fails every item alike, so the first such answer

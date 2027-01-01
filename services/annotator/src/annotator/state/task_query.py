@@ -14,7 +14,7 @@ Values are bound as parameters; a column or a direction is chosen from the close
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from enum import StrEnum
 from typing import Any, Final
 
@@ -123,7 +123,7 @@ _SAMPLED_BY: Final = "(SELECT p.document ->> 'sampling_model' FROM projects p WH
 #: volatile clock would make Postgres materialise this whole subquery for each statement rather than fold the filter,
 #: the order and the limit into it, and so read the project's every row for a page of 25.
 _ITEMS: Final = sql.SQL(
-    "SELECT t.task_id, t.replica_of, "
+    "SELECT t.task_id, t.project_id, t.replica_of, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN 'unassigned' ELSE t.state END AS state, "
     "CASE WHEN t.state = 'claimed' AND t.lease_expires_at <= now() THEN NULL ELSE t.assignee END AS assignee, "
     "t.dataset, t.item_table, t.unit, t.submitted_by, t.reviewed_by, t.review_action, t.holders, t.predicted, "
@@ -285,18 +285,22 @@ class TaskPage(BaseModel):
     #: the project's sampling model of now nor a novelty is absent. And how many of the items the filter matches have each.
     samplings: dict[str, ItemSampling] = Field(default_factory=dict)
     sampled: SamplingCounts | None = None
+    #: What waits for the reader the read named (`PageExtras.waiting_for`).
+    waiting: Waiting | None = None
     #: Which number placed each listed item in a listing ordered by the strategy, by task id.
     placed: dict[str, SampleReason] = Field(default_factory=dict)
 
 
 class PageExtras(BaseModel):
     """What a page carries beside its items: each listed item's work, each one's verdict and each one's sampling score
-    with the filter's counts of them, and each person's part in the project."""
+    with the filter's counts of them, each person's part in the project, and what waits for one of them."""
 
     work: bool = False
     judge: bool = False
     sampling: bool = False
     contributors: bool = False
+    #: Who the items waiting are counted for (`Waiting`), or None for no count of them.
+    waiting_for: str | None = None
 
 
 class JudgeCounts(BaseModel):
@@ -592,6 +596,109 @@ async def contributors_of(conn: Connection, project_id: str) -> list[Contributor
     return sorted(people.values(), key=lambda c: (-c.submitted, -c.open, -c.reviewed, c.principal))
 
 
+class Waiting(BaseModel):
+    """What of a project's items waits for one reader, each number that of the list it opens."""
+
+    #: Open to their labeling: their live claims, and the items nobody holds.
+    to_label: int
+    #: In review, submitted by somebody else.
+    to_review: int
+    #: Holding work, whoever did it, and of those the ones they held or submitted.
+    labeled: int
+    labeled_by_reader: int
+
+
+#: The states an item that holds somebody's work can be in (`#lib/projects/item-query.ts`'s `LABELED_STATES`).
+_LABELED_STATES: Final = [TaskState.CLAIMED, TaskState.IN_REVIEW, TaskState.CHANGES_REQUESTED, TaskState.ACCEPTED]
+
+
+class ProjectWaiting(BaseModel):
+    """A project with items that wait for one person, and how many."""
+
+    project_id: str
+    #: Its title, else its short name.
+    name: str
+    tenant: str
+    to_label: int = 0
+    to_review: int = 0
+
+
+class UnfinishedPublish(BaseModel):
+    """A project whose publish runs, or failed and was not taken up again."""
+
+    project_id: str
+    name: str
+    tenant: str
+    failed: bool
+
+
+_NAME: Final = "coalesce(nullif(p.document ->> 'title', ''), p.document ->> 'slug')"
+
+
+async def waiting_among(
+    conn: Connection, reader: str, *, labels: Collection[str] | None, reviews: Collection[str] | None, publishes: Collection[str] | None
+) -> tuple[list[ProjectWaiting], list[UnfinishedPublish]]:
+    """What waits for ``reader`` in the projects they may label in, review in and publish, each None for every project."""
+    opened = await (
+        await conn.execute(
+            sql.SQL("SELECT p.project_id, {name}, p.tenant FROM projects p WHERE p.state = 'labeling' AND ({every} OR p.project_id = ANY({among}))").format(
+                name=sql.SQL(_NAME),
+                every=sql.Literal(labels is None or reviews is None),
+                among=sql.Literal(sorted({*(labels or ()), *(reviews or ())})),
+            )
+        )
+    ).fetchall()
+    counted = sql.SQL(", ").join(
+        sql.SQL("count(*) FILTER (WHERE {})").format(listed.clauses())
+        for listed in (TaskFilter(open_to=reader), TaskFilter(states=[TaskState.IN_REVIEW], not_submitter=reader))
+    )
+    items = _ITEMS.format(project=sql.SQL("ANY({})").format(sql.Literal([row[0] for row in opened])))
+    counts = {
+        project_id: (to_label, to_review)
+        for project_id, to_label, to_review in await (
+            await conn.execute(sql.SQL("WITH items AS ({}) SELECT project_id, {} FROM items GROUP BY project_id").format(items, counted))
+        ).fetchall()
+    }
+    waiting: list[ProjectWaiting] = []
+    for project_id, name, tenant in opened:
+        to_label, to_review = counts.get(project_id, (0, 0))
+        found = ProjectWaiting(
+            project_id=project_id,
+            name=name,
+            tenant=tenant,
+            to_label=to_label if labels is None or project_id in labels else 0,
+            to_review=to_review if reviews is None or project_id in reviews else 0,
+        )
+        if found.to_label or found.to_review:
+            waiting.append(found)
+    unfinished = await (
+        await conn.execute(
+            sql.SQL(
+                "SELECT p.project_id, {name}, p.tenant, p.state = 'publish_failed' FROM projects p "
+                "WHERE p.state IN ('publishing', 'publish_failed') AND ({every} OR p.project_id = ANY({among})) ORDER BY 2, 1"
+            ).format(name=sql.SQL(_NAME), every=sql.Literal(publishes is None), among=sql.Literal(sorted(publishes or ())))
+        )
+    ).fetchall()
+    waiting.sort(key=lambda w: (-(w.to_label + w.to_review), w.name, w.project_id))
+    return waiting, [UnfinishedPublish(project_id=i, name=n, tenant=t, failed=f) for i, n, t, f in unfinished]
+
+
+async def waiting_of(conn: Connection, project_id: str, reader: str) -> Waiting:
+    """What of the project waits for ``reader``, in one pass over its items."""
+    lists = (
+        TaskFilter(open_to=reader),
+        TaskFilter(states=[TaskState.IN_REVIEW], not_submitter=reader),
+        TaskFilter(states=_LABELED_STATES, has_work=True),
+        TaskFilter(states=_LABELED_STATES, has_work=True, holder=reader),
+    )
+    counts = sql.SQL(", ").join(sql.SQL("count(*) FILTER (WHERE {})").format(listed.clauses()) for listed in lists)
+    row = await (
+        await conn.execute(sql.SQL("WITH items AS ({}) SELECT {} FROM items").format(_ITEMS.format(project=sql.Literal(project_id)), counts))
+    ).fetchone()
+    assert row is not None, "an aggregate answers one row"
+    return Waiting(to_label=row[0], to_review=row[1], labeled=row[2], labeled_by_reader=row[3])
+
+
 def principals_in(documents: Iterable[dict[str, Any]]) -> set[str]:
     """Every principal a task document names: who holds it, held it, submitted, reviewed, noted or moved it."""
     found: set[str] = set()
@@ -615,16 +722,21 @@ __all__ = [
     "JudgeCounts",
     "Near",
     "PageExtras",
+    "ProjectWaiting",
     "SamplingCounts",
     "SortOrder",
     "TaskFilter",
     "TaskPage",
     "TaskSort",
+    "UnfinishedPublish",
+    "Waiting",
     "WorkTag",
     "contributors_of",
     "judgements_of",
     "page_of",
     "principals_in",
     "samplings_of",
+    "waiting_among",
+    "waiting_of",
     "work_of",
 ]

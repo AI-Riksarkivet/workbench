@@ -1623,6 +1623,16 @@ function held(world: World, sub: string, projectId: string): string[] {
 	return role ? PERMS[role] : [];
 }
 
+/** How many of `items` are open to `sub`'s labeling, and how many wait for their review. */
+const waitsFor = (items: readonly Task[], sub: string) => ({
+	to_label: items.filter(
+		(t) =>
+			['unassigned', 'changes_requested'].includes(t.state) ||
+			(t.state === 'claimed' && t.assignee === sub),
+	).length,
+	to_review: items.filter((t) => t.state === 'in_review' && t.submitted_by !== sub).length,
+});
+
 function counts(world: World, projectId: string): Record<string, number> {
 	const out: Record<string, number> = {};
 	for (const t of world.tasks.values())
@@ -1765,7 +1775,8 @@ export async function projectsDoor(
 	{ sub, record, fault, name, endpoint }: CallOf<'fail' | 'unbuilt' | 'slow'> & { name?: string },
 ): Promise<Response | null> {
 	const path = url.pathname;
-	if (!path.startsWith('/projects') && !path.startsWith('/tasks/')) return null;
+	if (path !== '/waiting' && !path.startsWith('/projects') && !path.startsWith('/tasks/'))
+		return null;
 	const world = worldOf(sub);
 	// A write keeps the name the caller's own token carries (`annotator.people.record_person`).
 	if (req.method !== 'GET' && name) world.people.set(sub, name);
@@ -1792,6 +1803,34 @@ export async function projectsDoor(
 	const body = async (): Promise<Record<string, unknown>> =>
 		(await req.json().catch(() => ({}))) as Record<string, unknown>;
 
+	if (path === '/waiting' && req.method === 'GET') {
+		const may = (p: Project, can: string) => held(world, sub, p.project_id).includes(can);
+		const named = (p: Project) => ({
+			project_id: p.project_id,
+			name: p.title || p.slug,
+			tenant: p.tenant,
+		});
+		const all = [...world.projects.values()];
+		return answer({
+			projects: all
+				.filter((p) => p.state === 'labeling')
+				.map((p) => {
+					const items = [...world.tasks.values()].filter((t) => t.project_id === p.project_id);
+					const { to_label, to_review } = waitsFor(items, sub);
+					return {
+						...named(p),
+						to_label: may(p, 'can_annotate') ? to_label : 0,
+						to_review: may(p, 'can_review') ? to_review : 0,
+					};
+				})
+				.filter((w) => w.to_label + w.to_review > 0)
+				.sort((a, b) => b.to_label + b.to_review - a.to_label - a.to_review),
+			publishes: all
+				.filter((p) => ['publishing', 'publish_failed'].includes(p.state) && may(p, 'can_publish'))
+				.map((p) => ({ ...named(p), failed: p.state === 'publish_failed' })),
+			truncated: false,
+		});
+	}
 	if (path === '/projects' && req.method === 'GET') {
 		const tenant = url.searchParams.get('tenant');
 		const can = url.searchParams.get('can');
@@ -2233,6 +2272,12 @@ export async function projectsDoor(
 					of(t.assignee).open += 1;
 				if (t.reviewed_by) of(t.reviewed_by).reviewed += 1;
 			}
+			/** Whether the item holds somebody's work, in a state such an item can be in. */
+			const worked = (t: Task): boolean =>
+				['claimed', 'in_review', 'changes_requested', 'accepted'].includes(t.state) &&
+				(world.drafts.get(t.task_id)?.rows.length ?? 0) +
+					(world.drafts.get(t.task_id)?.links.length ?? 0) >
+					0;
 			const people = [
 				...(include.includes('details') ? pageOf.flatMap(principalsOf) : []),
 				...(include.includes('contributors') ? [...contributors.keys()] : []),
@@ -2306,6 +2351,21 @@ export async function projectsDoor(
 										};
 									})()
 								: {}),
+						}
+					: {}),
+				...(include.includes('waiting')
+					? {
+							waiting: {
+								...waitsFor(all, sub),
+								labeled: all.filter(worked).length,
+								labeled_by_reader: all.filter(
+									(t) =>
+										worked(t) &&
+										(t.assignee === sub ||
+											t.submitted_by === sub ||
+											(t.holders ?? []).includes(sub)),
+								).length,
+							},
 						}
 					: {}),
 				...(include.includes('contributors')
@@ -3216,19 +3276,6 @@ function standInFlags(labels: Row[], classes: string[]): Judgement['flags'] {
 /** Register the name a person's own token carries, as `GET /me` does (`annotator.people.register_person`). */
 export const registerName = (sub: string, name: string | undefined): void => {
 	if (name) worldOf(sub).people.set(sub, name);
-};
-
-/** The person's strongest working role on each project they hold one on, as `GET /me` answers them: owner, manager,
- *  reviewer or annotator, a viewer's grant left out. */
-export const projectRolesOf = (sub: string): { project: string; role: Role }[] => {
-	const user = sub.replace(/^user:/, '');
-	return [...worldOf(sub).grants]
-		.flatMap(([project, grants]) => {
-			const held = grants.filter((g) => g.user === user).map((g) => g.relation as Role);
-			const role = ROLES.find((r) => r !== 'viewer' && held.includes(r));
-			return role === undefined ? [] : [{ project, role }];
-		})
-		.sort((a, b) => a.project.localeCompare(b.project));
 };
 
 /** The person's organisations, as `GET /me` answers them. */

@@ -1,7 +1,7 @@
 import type { BrowserContext, Locator, Page, Request, Route } from '@playwright/test';
 import { answerBytes, likeTable, rowsOf, tablesOf } from './arrow-answer';
 import { expect, test, callsOf, person, signIn, watchCsp, type Call } from './session';
-import { openScreen } from './rail';
+import { openItems, openScreen } from './rail';
 import { EDGE } from './ports';
 import { footer, shown } from './panel';
 import { popOut } from './popout';
@@ -24,7 +24,7 @@ async function annotatorCalls(page: Page, who: MockIdentity): Promise<Call[]> {
 	return (await callsOf(page, who)).filter((call) => call.service === 'annotator');
 }
 
-const letters = (page: Page) => page.goto('/projects/letters');
+const letters = (page: Page) => page.goto('/projects/letters?tab=items');
 /** An item's name in the queue: its document's title and its page, the key only in its tooltip. */
 const NAMES: Record<string, string> = {
 	'letter-001/0': 'A letter from the harbour · page 1',
@@ -275,7 +275,7 @@ test('the items table shows each item’s picture, and leaves out a column and a
 	context,
 }) => {
 	await as(context, 'Manager');
-	await page.goto('/projects/heap');
+	await page.goto('/projects/heap?tab=items');
 	const table = page.getByRole('table');
 	await expect(table.getByRole('row')).toHaveCount(26);
 	const picture = table.getByRole('row').nth(1).locator('img');
@@ -324,7 +324,7 @@ test('a hit’s tile, an item’s tile and the quick view show the page’s thum
 		// Its document's picture, and over it its page's.
 		await expect.poll(() => drawnOn(hit.locator('img').nth(1))).toMatch(new RegExp(` ${role}$`));
 
-		await page.goto(`/projects/${project}`);
+		await page.goto(`/projects/${project}?tab=items`);
 		const tile = page.getByRole('table').getByTestId('media-thumb-img').first();
 		await expect.poll(() => drawnOn(tile)).toMatch(new RegExp(` ${role}$`));
 
@@ -416,7 +416,7 @@ test('a manager freezes and publishes a project whose items are all finished @jo
 			json: { ...(await answer.json()), nowhere_to_publish: nowhere },
 		});
 	});
-	await page.goto('/projects/charters');
+	await page.goto('/projects/charters?tab=items');
 	await openScreen(page, 'Publish');
 	const publish = page.getByRole('button', { name: 'Publish…' });
 	await expect(publish).toBeDisabled();
@@ -604,7 +604,7 @@ test('with authorization off, the header, Access and the assign dialog say every
 		}),
 	);
 	await as(context, 'Owner');
-	await page.goto('/projects/letters?state=unassigned');
+	await page.goto('/projects/letters?tab=items&state=unassigned');
 	await expect(page.getByTestId('reader-role')).toHaveAccessibleDescription(
 		'Authorization is off in this deployment: everyone holds every role on this project, and no role is granted.',
 	);
@@ -643,7 +643,7 @@ test('a project the reader cannot see reads the same whether it exists or not @j
 	);
 	await as(context, 'Stranger');
 
-	await page.goto('/projects/letters');
+	await page.goto('/projects/letters?tab=items');
 
 	await expect(
 		page.getByRole('heading', { level: 1, name: 'No project letters that you can see' }),
@@ -729,10 +729,11 @@ test('the rows a search answered are sent to a project, labelled, appear in its 
 		'Sent 3 items: 0 new, 3 already in the project.',
 	);
 	await dialog.getByRole('link', { name: 'Open the project' }).click();
+	await openItems(page, 'All');
 	await expect(row(page, items[0]!.source.keys[0]!).filter({ hasText: 'maps' })).toHaveCount(1);
 
 	// In the grid each new item says the label it was sent with, which is no label of it yet; the label's key gives it.
-	await openScreen(page, 'Label');
+	await openItems(page, 'To label');
 	const suggested = grid(page)
 		.getByRole('gridcell')
 		.filter({ has: page.getByTestId('grid-cell-suggested') });
@@ -834,6 +835,7 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	expect((await callsOf(page, who)).filter((call) => call.refused !== undefined)).toEqual([]);
 	// Six items, each its own row's key, each called by its memo and its place in it, never alike.
 	await dialog.getByRole('link', { name: 'Open the project' }).click();
+	await openItems(page, 'All');
 	for (const line of [4, 9]) {
 		await expect(row(page, `memo2/${line}`)).toContainText('Memo 3');
 		await expect(row(page, `memo2/${line}`).getByTestId('item-place')).toHaveText(
@@ -842,7 +844,7 @@ test('a corpus of texts is browsed by its rows a page at a time, in the table to
 	}
 });
 
-const panel = (page: Page) => page.goto('/projects/panel');
+const panel = (page: Page) => page.goto('/projects/panel?tab=items');
 
 test('a person’s accept rate is of their submissions a review decided, and none while none is decided', async ({
 	page,
@@ -908,16 +910,17 @@ test('adjudication: a manager picks the canonical replica, the pick is PUT, and 
 	await adjudication.getByRole('button', { name: 'Pick' }).first().click();
 
 	// The chip, not the panel's instruction, which also says the word.
-	await expect(adjudication.getByText('Canonical', { exact: true })).toHaveAttribute(
+	await expect(adjudication.getByText('Picked', { exact: true })).toHaveAttribute(
 		'title',
-		"the manager's canonical pick — picked by Manager",
+		'picked by Manager',
 	);
 	await expect(adjudication.getByRole('button', { name: 'Pick', exact: true })).toHaveCount(0);
 	await expect(adjudication.getByRole('button', { name: 'Re-pick' })).toHaveCount(1);
 	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	const replica = (key: string, by: string) => row(page, key).filter({ hasText: by });
-	await expect(replica('letter-001/0', 'Alma Alpha').getByText('Canonical')).toBeVisible();
-	await expect(replica('letter-001/0', 'Bert Beta').getByText('Canonical')).toHaveCount(0);
+	await expect(replica('letter-001/0', 'Alma Alpha').getByText('Picked')).toBeVisible();
+	await expect(replica('letter-001/0', 'Bert Beta').getByText('Picked')).toHaveCount(0);
 	expect(await annotatorCalls(page, who)).toContainEqual({
 		service: 'annotator',
 		method: 'PUT',
@@ -955,7 +958,7 @@ test('a bulk accept fires one gated event per item, and a partial failure names 
 	await page.request.post(
 		`${EDGE}/api/viewer/__fault?sub=${encodeURIComponent(who.sub)}&path=/tasks/judging-b/events&kind=fail`,
 	);
-	await page.goto('/projects/judging?state=in_review');
+	await page.goto('/projects/judging?tab=items&state=in_review');
 	await page.getByRole('checkbox', { name: 'Select all rows' }).check();
 
 	await page.getByTestId('bulk-accept').click();
@@ -1035,7 +1038,7 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 	context,
 }) => {
 	const who = await as(context, 'Manager');
-	await page.goto('/projects/minutes');
+	await page.goto('/projects/minutes?tab=items');
 	await openScreen(page, 'Publish');
 	await expect(page.getByText(/^the catalog is unavailable/)).toBeVisible();
 	await expect(page.getByText('at: writing batch 3 of 4')).toBeVisible();
@@ -1059,7 +1062,7 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	context,
 }) => {
 	await as(context, 'Manager');
-	await page.goto('/projects/ledgers');
+	await page.goto('/projects/ledgers?tab=items');
 	await openScreen(page, 'Publish');
 	await expect(page.getByText(/encodes to other bytes than were first sent/)).toBeVisible();
 	// The abandon is offered once, on the Publish screen beside what it does, never as a bare button in the header.
@@ -1079,7 +1082,7 @@ test('a manager picks a granted location for an export target, and an export say
 	context,
 }) => {
 	const who = await as(context, 'Manager');
-	await page.goto('/projects/minutes');
+	await page.goto('/projects/minutes?tab=items');
 	await openScreen(page, 'Publish');
 	const exports = page.getByTestId('exports-panel');
 
@@ -1184,7 +1187,7 @@ test('items sent by their keys from the project’s own page are told, those it 
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/letters');
+	await page.goto('/projects/letters?tab=items');
 	const dialog = page.getByRole('dialog', { name: 'Send items to this project' });
 	const send = async (...keys: string[]): Promise<void> => {
 		await page.getByRole('button', { name: 'Send items…' }).click();
@@ -1450,7 +1453,7 @@ test('the data manager filters, counts and sorts in the annotator, and its addre
 			};
 		await route.fulfill({ response: answer, json: body });
 	});
-	await page.goto('/projects/judging');
+	await page.goto('/projects/judging?tab=items');
 	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 3');
 	await expect(stateFilter(page, 'accepted')).toHaveAccessibleName('Accepted 1');
 
@@ -1489,7 +1492,7 @@ test('select all matching reads the filter a page at a time up to its cap and sa
 		if (url.pathname.endsWith('/projects/heap/tasks') && url.searchParams.get('limit') === '200')
 			offsets.push(url.searchParams.get('offset') ?? '');
 	});
-	await page.goto('/projects/heap');
+	await page.goto('/projects/heap?tab=items');
 	await page.getByRole('checkbox', { name: 'Select all rows' }).check();
 
 	await page.getByTestId('select-all-matching').click();
@@ -1538,7 +1541,7 @@ test('Annotate on an item nobody holds claims it and opens it on the canvas, rea
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/letters');
+	await page.goto('/projects/letters?tab=items');
 
 	await row(page, 'letter-001/0')
 		.getByRole('button', { name: `Annotate ${NAMES['letter-001/0']}` })
@@ -1554,7 +1557,7 @@ test('a bulk assign over the items a filter matches assigns each one to the pers
 	context,
 }) => {
 	await as(context, 'Manager');
-	await page.goto('/projects/letters?state=unassigned');
+	await page.goto('/projects/letters?tab=items&state=unassigned');
 	const unassigned = page.getByRole('row').filter({ hasText: 'unassigned' });
 	await expect(unassigned.first()).toBeVisible();
 	const count = await unassigned.count();
@@ -1591,7 +1594,7 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	const reviewer = await as(theirs, 'Reviewer');
 	await join(page, reviewer, annotator);
 	const other = await theirs.newPage();
-	await other.goto('/projects/sorting');
+	await other.goto('/projects/sorting?tab=items');
 	await expect(stateFilter(other, 'claimed')).toHaveAccessibleName('Claimed 2');
 	// A page loaded again would lose this mark: what follows reaches the page as it stands, on each of its screens.
 	await other.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
@@ -1617,14 +1620,14 @@ test('what one person claims, labels and submits is on another’s Items, Label 
 	await expect(stateFilter(other, 'unassigned')).toHaveAccessibleName('Unassigned 22');
 
 	// LABEL. The next item the annotator labels leaves the list of what the reviewer may label.
-	await openScreen(other, 'Label');
+	await openItems(other, 'To label');
 	await expect(cellOf(other, 'sorting-02')).toBeVisible();
 	await expect(cellOf(other, 'sorting-01')).toHaveCount(0);
 	await page.keyboard.press('2');
 	await expect(cellOf(other, 'sorting-02')).toHaveCount(0, WITHIN);
 
 	// REVIEW. The annotator submits everything they hold: the three items just labelled and their own claim.
-	await openScreen(other, 'Review');
+	await openItems(other, 'To review');
 	await expect(other.getByTestId('review-waiting')).toHaveText('2 items wait for your review.');
 	await page.keyboard.press('Control+a');
 	await page.getByTestId('grid-bulk-submit').click();
@@ -1655,7 +1658,7 @@ test('the status bar says that live updates are connected; with the stream stopp
 		);
 	// The page's clock is the spec's to move: the feed waits longer before each attempt, and the spec does not.
 	await page.clock.install();
-	await page.goto('/projects/letters');
+	await page.goto('/projects/letters?tab=items');
 	const claimed = stateFilter(page, 'claimed');
 	const reads = (n: number) => `Claimed ${n}`;
 	await expect(claimed).toHaveAccessibleName(reads(1));
@@ -1674,7 +1677,7 @@ test('the status bar says that live updates are connected; with the stream stopp
 
 	// The same person acts in another tab: nobody is told.
 	const other = await context.newPage();
-	await other.goto('/projects/letters');
+	await other.goto('/projects/letters?tab=items');
 	const act = async (event: 'Claim' | 'Release', left: number, done: string): Promise<void> => {
 		await (await step(row(other, 'letter-001/0'), event)).click();
 		await expect(stateFilter(other, 'claimed')).toHaveAccessibleName(reads(left));
@@ -1726,7 +1729,7 @@ test('a manager changes the settings, switches on automatic acceptance, and read
 	);
 	await expect(page.getByTestId('settings-consensus')).toBeDisabled();
 	await expect(
-		page.getByText('Fixed: items were sent, each made into this many replicas.'),
+		page.getByText('Fixed: items were sent, each made into this many copies.'),
 	).toBeVisible();
 	await page.getByTestId('settings-title').fill('Harbour letters');
 	await page
@@ -1970,7 +1973,7 @@ test('the review tab asks the judge about the items it has not read, then lists 
 		`A label: ${DOUBT} (suggests figure)`,
 	);
 	await expect(items.nth(0).getByTestId('judge-by')).toHaveText(
-		'judged by stand-in-judge stand-in.1',
+		'checked by stand-in-judge stand-in.1',
 	);
 	await expect(items.nth(1)).toContainText(nameOf('letter-002/0'));
 	await expect(items.nth(1).getByTestId('judge-flag')).toHaveText(
@@ -1981,7 +1984,7 @@ test('the review tab asks the judge about the items it has not read, then lists 
 	await expect(items.nth(3)).toContainText(nameOf('letter-001/0'));
 	await expect(items.nth(3).getByTestId('judge-flagged')).toHaveCount(0);
 	await expect(items.nth(3).getByTestId('judge-clear')).toHaveText(
-		'Nothing flagged, judged by stand-in-judge stand-in.1',
+		'Nothing flagged, checked by stand-in-judge stand-in.1',
 	);
 	// The pass starts at the first flagged item.
 	await expect(page.getByTestId('review-start')).toHaveAttribute(
@@ -1997,7 +2000,7 @@ test('a project with no judge lists its review as it does without one, and says 
 	const who = await as(context, 'Reviewer');
 	await page.goto('/projects/judging?tab=review');
 
-	await expect(page.getByTestId('review-judge')).toHaveText('This project has no judge.');
+	await expect(page.getByTestId('review-judge')).toHaveText('This project has no checking model.');
 	await expect(page.getByTestId('review-waiting')).toHaveText('3 items wait for your review.');
 	await expect(page.getByTestId('review-list').getByTestId('person')).toHaveText([
 		'Alma Alpha',
@@ -2069,7 +2072,7 @@ test('an item refused for itself stays not judged and is asked no more, while th
 	);
 	const items = page.getByTestId('review-list').locator(':scope > li');
 	await expect(items.nth(3)).toContainText(nameOf('letter-001/0'));
-	await expect(items.nth(3).getByTestId('judge-unread')).toHaveText('Not judged yet');
+	await expect(items.nth(3).getByTestId('judge-unread')).toHaveText('Not checked yet');
 	// Asked once each: the list read again after the others were judged does not ask the refused one again.
 	expect((await judgeAsks(page, who)).map((c) => [c.path, c.status]).sort()).toEqual([
 		['/api/judge/letter-001/0', 409],
@@ -2084,11 +2087,11 @@ test('a submit that lands in review asks the project’s judge about the item, a
 }) => {
 	const who = await as(context, 'Annotator');
 	// A project with no judge first: its submit asks nothing.
-	await page.goto('/projects/letters?state=claimed');
+	await page.goto('/projects/letters?tab=items&state=claimed');
 	await (await step(row(page, 'letter-001/1'), /^Submit/)).click();
 	await expect(row(page, 'letter-001/1')).toHaveCount(0);
 
-	await page.goto('/projects/vetting?state=claimed');
+	await page.goto('/projects/vetting?tab=items&state=claimed');
 	await (await step(row(page, 'letter-001/0'), /^Submit/)).click();
 	await expect(row(page, 'letter-001/0')).toHaveCount(0);
 	// The one ask is the judging project's: none came of the first submit, a page and a submit earlier.
@@ -2108,7 +2111,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 		if (at?.[1] && req.method() === 'POST') fired[at[1]] = req.postDataJSON();
 	});
 	// The items table: `vetting-d` was flagged at its submit.
-	await page.goto('/projects/vetting');
+	await page.goto('/projects/vetting?tab=items');
 	await (await step(row(page, 'map-003/0'), 'Send back…')).click();
 	const form = page.getByTestId('items-send-back');
 	await expect(form.getByRole('heading')).toHaveText(`Send back ${NAMES['map-003/0']}`);
@@ -2131,7 +2134,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	await expect(page.getByTestId('review-judge')).toHaveText(
 		'Checked by stand-in-judge: 2 flagged, 1 clear.',
 	);
-	await page.goto('/projects/vetting?tab=label&pass=review');
+	await page.goto('/projects/vetting?tab=review&as=grid');
 	await cellOf(page, 'vetting-a').click();
 	await page.keyboard.press('Shift+ArrowRight');
 	await expect(page.getByTestId('grid-bulk-request_changes')).toHaveText('Send back 2');
@@ -2185,7 +2188,7 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 		'Assist is unavailable: this deployment names no model endpoint.',
 	);
 	await expect(judge).toHaveAccessibleName(
-		'Judge stand-in-judge (not served by the model endpoint now)',
+		'Checking model stand-in-judge (not served by the model endpoint now)',
 	);
 	await judge.click();
 	await expect(page.getByRole('option')).toHaveText([
@@ -2204,6 +2207,56 @@ test('someone who may not change the judge reads the judge the project names, ne
 	await expect(judge).toHaveAccessibleName('Checking model stand-in-judge');
 	await expect(judge).toBeDisabled();
 	await expect(page.getByTestId('settings-judge-reason')).toHaveCount(0);
+});
+
+// ONE SCREEN OF ITEMS: what waits for the reader is where it opens, each view says how many it holds.
+test('a project opens on what waits for its reader, and stays there while the numbers change', async ({
+	page,
+	browser,
+	context,
+}) => {
+	await as(context, 'Reviewer');
+	await page.goto('/projects/sorting');
+	const views = page.getByRole('radiogroup', { name: 'Which items' }).getByRole('radio');
+	await expect(page).toHaveURL(/\?tab=review$/);
+	await expect(views).toHaveText([/^To label\s*25$/, /^To review\s*2$/, /^Labeled/, /^All\s*28$/]);
+	await expect(page.getByTestId('review-waiting')).toHaveText('2 items wait for your review.');
+	// The same two as pictures, judged many at once, and back.
+	await page.getByRole('radio', { name: 'Pictures' }).click();
+	await expect(grid(page).getByRole('gridcell')).toHaveCount(2);
+	await page.goBack();
+	await expect(page.getByTestId('review-list')).toBeVisible();
+
+	// An annotator's opens on the items they may label, where a class labels a whole item at a key.
+	const theirs = await browser.newContext();
+	const other = await theirs.newPage();
+	await as(theirs, 'Annotator');
+	await other.goto('/projects/sorting');
+	await expect(other).toHaveURL(/\?tab=label$/);
+	await expect(grid(other)).toBeVisible();
+	await theirs.close();
+
+	// Nothing left to review leaves the reviewer where they are.
+	await page.getByRole('radio', { name: 'Pictures' }).click();
+	await cellOf(page, 'sorting-review-a').click();
+	await page.keyboard.press('Control+a');
+	await page.getByTestId('grid-bulk-accept').click();
+	await expect(views.nth(1)).toHaveText(/^To review\s*0$/);
+	await expect(page).toHaveURL(/tab=review/);
+});
+
+test('where no class labels a whole item, the items to label are a list that leads to the canvas', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Annotator');
+	await page.goto('/projects/films');
+	await expect(page).toHaveURL(/\?tab=label$/);
+	await expect(page.getByRole('radio', { name: 'List' })).toBeChecked();
+	await expect(page.getByRole('table')).toBeVisible();
+	await page.getByRole('button', { name: 'Start labeling' }).click();
+	await expect(page).toHaveURL(/\/projects\/films\/tasks\//);
+	await expect(page.getByTestId('task-panel')).toBeVisible();
 });
 
 // THE BULK-LABELING GRID (`?tab=label`): the `sorting` project's items open to the reader, labelled from the keyboard.
@@ -2428,7 +2481,7 @@ test('a label over a selection one item of which was released meanwhile labels t
 	await expect(grid(page).locator('[aria-selected="true"]')).toHaveCount(3);
 	// The same person releases their claim in another tab (the mock keeps one world per person).
 	const other = await context.newPage();
-	await other.goto('/projects/sorting?state=claimed');
+	await other.goto('/projects/sorting?tab=items&state=claimed');
 	await (
 		await step(
 			other
@@ -2489,7 +2542,7 @@ test('the labelled items are submitted together, each answered, and the items ta
 	// address names that one, so a person working by keyboard goes on where they were and passes nothing over.
 	await expect(cellOf(page, 'sorting-03')).toHaveAttribute('tabindex', '0');
 	await expect(page).toHaveURL(/[?&]at=sorting-03/);
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(stateFilter(page, 'in_review')).toHaveAccessibleName('In review 6');
 });
 
@@ -2498,7 +2551,7 @@ test('a reviewer accepts many and sends some back with one note, from the grid',
 	context,
 }) => {
 	await as(context, 'Reviewer');
-	await page.goto('/projects/sorting?tab=label&pass=review');
+	await page.goto('/projects/sorting?tab=review&as=grid');
 	await expect(grid(page).getByRole('gridcell')).toHaveCount(2);
 	await expect(labelsOf(page, 'sorting-review-b')).toHaveText('map');
 
@@ -2524,7 +2577,7 @@ test('a reviewer accepts many and sends some back with one note, from the grid',
 	await cellOf(page, 'sorting-review-b').click();
 	await page.getByTestId('grid-bulk-accept').click();
 	await expect(page.getByTestId('grid-empty')).toHaveText('Nothing waits for your review.');
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(stateFilter(page, 'accepted')).toHaveAccessibleName('Accepted 1');
 	await expect(stateFilter(page, 'changes_requested')).toHaveAccessibleName('Changes requested 1');
 });
@@ -3370,7 +3423,7 @@ test('a save waits on no read past Stop or past leaving the page: the claim goes
 	panel = await openAsk(page);
 	await gridModel(panel, 'stand-in-tagger').getByRole('button', { name: 'Ask' }).click();
 	await expect.poll(() => held.length).toBe(1);
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(grid(page)).toHaveCount(0);
 	await Promise.all(held.map((r) => r.continue().catch(() => {})));
 	await expect
@@ -3617,7 +3670,7 @@ test('leaving the page while a model is asked gives up the asks in flight and cl
 		if (isEvent(res.request())) answered.push(res.url());
 	});
 
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(grid(page)).toHaveCount(0);
 
 	// The four asks in flight give their claims back; no item waiting is claimed, asked or released. Nothing marks the
@@ -4064,7 +4117,7 @@ test('a letter’s own text is corrected in its cell, and its cell reads the cor
 	context,
 }) => {
 	await as(context, 'Annotator');
-	await page.goto('/projects/notes?tab=label');
+	await page.goto('/projects/notes?tab=label&as=grid');
 	await cellOf(page, 'notes-t1').focus();
 
 	await page.keyboard.press('F2');
@@ -4340,7 +4393,7 @@ test('a long title is cut in the items table and the label grid, never the place
 	expect(await tablePlace.evaluate(whole)).toBe(true);
 	expect(await row(page, 'letter-001/1').getByTestId('item-title').evaluate(cut)).toBe(true);
 
-	await openScreen(page, 'Label');
+	await openItems(page, 'To label');
 	const cell = page
 		.getByTestId('grid-cell')
 		.filter({ has: page.getByTitle(/^A letter from the harbour, written.* · page 2/) });
@@ -4624,9 +4677,9 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 	await page.goto('/projects/sorting?tab=label');
 	await expect(grid(page)).toBeVisible();
 	answer = 'relayed';
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(page.getByRole('row').nth(1)).toBeVisible();
-	await openScreen(page, 'Label');
+	await openItems(page, 'To label');
 	await expect(grid(page)).toBeVisible();
 	await expect(page.getByTestId('session-prompt')).toHaveCount(0);
 
@@ -4636,9 +4689,9 @@ test('only a service’s own refusal of the session asks to sign in again, and a
 	answer = 'as-is';
 	// A read settled within a second is reused (`reads.svelte.ts`, FRESH_MS); past it, coming back to the tab reads again.
 	await page.clock.fastForward(1100);
-	await openScreen(page, 'Items');
+	await openItems(page, 'All');
 	await expect(page.getByRole('row').nth(1)).toBeVisible();
-	await openScreen(page, 'Label');
+	await openItems(page, 'To label');
 
 	await expect(page.getByTestId('session-prompt')).toHaveCount(0);
 });
@@ -4775,7 +4828,7 @@ for (const trigger of ['a request', 'the tab coming back'] as const)
 
 		// A tab the browser held in the background: its clock moved on, its expiry timer did not run.
 		await page.clock.setSystemTime(Date.now() + 2 * 3600_000);
-		if (trigger === 'a request') await openScreen(page, 'Items');
+		if (trigger === 'a request') await openItems(page, 'All');
 		else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
 		await expect(page.getByTestId('session-prompt')).toBeVisible();

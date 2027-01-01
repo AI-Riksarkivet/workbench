@@ -199,17 +199,17 @@ describe('the grid’s view in the address', () => {
 			queue: 'plain' as const,
 			like: 't-3',
 		};
-		const written = writeGridQuery(query, new URLSearchParams({ tab: 'label', size: '7' }));
+		const written = writeGridQuery(query, new URLSearchParams({ tab: 'review', size: '7' }));
 
 		expect(written.toString()).toBe(
-			'tab=label&pass=review&label=map&page=3&size=100&at=t-9&queue=plain&like=t-3',
+			'tab=review&label=map&page=3&size=100&at=t-9&queue=plain&like=t-3',
 		);
 		expect(readGridQuery(written)).toEqual(query);
 	});
 
 	it('leaves at its default what it cannot honour', () => {
 		expect(
-			readGridQuery(new URLSearchParams('pass=x&size=7&page=-1&at=' + 'x'.repeat(513))),
+			readGridQuery(new URLSearchParams('tab=x&size=7&page=-1&at=' + 'x'.repeat(513))),
 		).toEqual(DEFAULT_GRID);
 	});
 
