@@ -44,6 +44,7 @@ DIGESTS = {
     8: "86c9dee4d8276e51",
     9: "89df244ff2feb344",
     10: "3d06d0362ec85dce",
+    11: "ed57e847e86ac1b2",
 }
 
 

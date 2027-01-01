@@ -3,7 +3,7 @@
 Module-level ``app``; ALL construction in the lifespan onto ``app.state`` (importing this module does
 zero I/O). The lifespan and the assembly are both SHARED — ``workbench.media.lifespan`` and
 ``workbench.media.app`` — because viewer, search and annotator are three deployments of one shape.
-What is genuinely this service's own — its state store and its publish runner — arrives through the shared lifespan's
+What is genuinely this service's own — its state store and its runner — arrives through the shared lifespan's
 ``setup`` hook, which runs before readiness is announced, and leaves through its ``teardown``.
 
 The annotator has its own release and state: it publishes nothing on a
@@ -22,7 +22,7 @@ from annotator.api.dependencies import NO_STATE_STORE
 from annotator.api.v1.router import router as api_router
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.live import LiveHub
-from annotator.projects.lakehouse import PublishRunner
+from annotator.projects.runner import Runner
 from annotator.state.store import LISTEN_SECONDS, AnnotatorStore
 from workbench.lifecycle import is_draining
 from workbench.media.app import build_media_app
@@ -40,7 +40,7 @@ configure_app_logging(packages=("annotator", "workbench"))  # INFO audit/lifecyc
 
 
 async def _open_state(app: FastAPI, state: AppState) -> None:
-    """The annotator's own startup, run BEFORE readiness is announced: its state store and its publish runner.
+    """The annotator's own startup, run BEFORE readiness is announced: its state store and its runner.
 
     **No state database named, no project and task plane:** the store stays unset, every route of that plane answers
     503 naming why (`annotator.api.dependencies.get_store`), and the read plane serves.
@@ -52,27 +52,27 @@ async def _open_state(app: FastAPI, state: AppState) -> None:
     The live hub's listening session starts here too (`annotator.live`): a database it cannot hear yet is tried again,
     and until it hears, the live door answers 503 and the app reads on focus.
 
-    The publish runner's re-drive starts here: it claims every publish whose run stopped, in this or any replica, at
-    once and then about every `ANNOTATOR_PUBLISH_REDRIVE_SECONDS`.
+    The runner's sweeps start here: they claim every publish and export whose run stopped, in this or any replica, at
+    once and then about every `ANNOTATOR_RUN_REDRIVE_SECONDS`.
     """
     settings = state.settings
     if not isinstance(settings, AnnotatorSettings):
         raise TypeError(f"the annotator's lifespan needs AnnotatorSettings, not {type(settings).__name__}")
     app.state.store = None
-    app.state.publish_runner = None
+    app.state.runner = None
     app.state.live = None
     if settings.state_host is None:
         logger.warning("annotator: %s; the project and task plane will 503", NO_STATE_STORE)
         return
     store = await AnnotatorStore.open(settings)
-    runner = PublishRunner(
+    runner = Runner(
         store,
         getattr(app.state, "service_token", None),
-        lease_seconds=settings.publish_lease_seconds,
-        redrive_seconds=settings.publish_redrive_seconds,
-        concurrency=settings.publish_concurrency,
+        lease_seconds=settings.run_lease_seconds,
+        redrive_seconds=settings.run_redrive_seconds,
+        concurrency=settings.run_concurrency,
     )
-    app.state.store, app.state.publish_runner = store, runner
+    app.state.store, app.state.runner = store, runner
     runner.start()
     app.state.live = live_hub(app, store, settings)
     app.state.live.start()
@@ -106,7 +106,7 @@ async def _close_state(app: FastAPI) -> None:
     hub: LiveHub | None = getattr(app.state, "live", None)
     if hub is not None:
         await hub.close()
-    runner: PublishRunner | None = getattr(app.state, "publish_runner", None)
+    runner: Runner | None = getattr(app.state, "runner", None)
     if runner is not None:
         await runner.close()
     store: AnnotatorStore | None = getattr(app.state, "store", None)
@@ -137,7 +137,7 @@ def _settings() -> MediaSettings:
 
 
 #: `closes` names the resources the shared state holds for this service: only the http pool. The state store and the
-#: publish runner are this service's own and close in `_close_state`.
+#: runner are this service's own and close in `_close_state`.
 lifespan = make_media_lifespan(
     _settings,
     service="annotator",

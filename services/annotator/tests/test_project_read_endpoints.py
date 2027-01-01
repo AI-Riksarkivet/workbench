@@ -35,6 +35,7 @@ from annotator.projects.models import (
     Task,
     TaskState,
 )
+from tests.postgres import StateDatabase
 
 
 def _project(project_id: str, *, tenant: str = "acme", state: ProjectState = ProjectState.LABELING) -> AnnotationProject:
@@ -120,7 +121,7 @@ def test_get_project_carries_legal_events_from_the_machine_tables_and_its_tasks_
     assert w.seen[0] == {"user": "gina", "relation": "can_view", "obj": "project:p1"}
 
 
-def test_a_project_read_names_whoever_published_it_exported_it_or_picked_a_replica(wired: Callable[[set[str]], _Wired]) -> None:
+def test_a_project_read_names_whoever_published_it_exported_it_or_picked_a_replica(wired: Callable[[set[str]], _Wired], state_database: StateDatabase) -> None:
     """Its pages show each of them by name: a principal nobody can read is what they show without one."""
     at = datetime(2026, 12, 1, tzinfo=UTC)
     project = _project("p1", state=ProjectState.PUBLISHED).model_copy(
@@ -128,12 +129,10 @@ def test_a_project_read_names_whoever_published_it_exported_it_or_picked_a_repli
             "published": PublishRecord(
                 table_id="annotations$acme$l1", namespace="annotations$acme", version=1, publish_id="l1", published_at=at, published_by="mia"
             ),
-            "exports": [
-                ProjectExport(target_id="t1", kind=ExportKind.LANCE, location="s3://exports", uri="s3://exports/l1.lance", exported_at=at, started_by="noor")
-            ],
             "adjudications": {"g1": Adjudication(task_id="g1-r1", by="olof", at=at), "g2": Adjudication(task_id="g2-r2", by="nobody-kept", at=at)},
         }
     )
+    export = ProjectExport(target_id="t1", kind=ExportKind.LANCE, location="s3://exports", uri="s3://exports/l1.lance", exported_at=at, started_by="noor")
     names = {"mia": "Mia Holm", "noor": "Noor Ali", "olof": "Olof Berg", "stranger": "Not On It"}
     w = wired({"can_view"})
     with TestClient(w.app) as client:
@@ -142,6 +141,11 @@ def test_a_project_read_names_whoever_published_it_exported_it_or_picked_a_repli
         assert portal is not None, "the client is not running the app"
         for principal, name in names.items():
             portal.call(w.app.state.store.remember_person, principal, name)
+        with state_database.connect() as conn:
+            conn.execute(
+                "INSERT INTO exports (export_id, project_id, state, exported_at, document) VALUES (%s, 'p1', 'writing', %s, %s)",
+                (export.export_id, at, export.model_dump_json()),
+            )
 
         r = client.get("/projects/p1")
 

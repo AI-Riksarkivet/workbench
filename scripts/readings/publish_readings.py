@@ -90,6 +90,10 @@ class PublishRig(Rig):
         }
 
 
+#: The most rows the annotator takes in one save.
+MOST_A_SAVE = 5_000
+
+
 def _asked(client: httpx.Client, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
     answer = client.request(method, path, json=body)
     if not answer.is_success:
@@ -122,7 +126,9 @@ def _project(client: httpx.Client, slug: str, key: str) -> tuple[str, str]:
 def _labelled(rig: PublishRig, client: httpx.Client, labels: int, each: int) -> str:
     """A frozen project of ``labels`` labels, every item accepted."""
     project, task = _project(client, f"read-{labels}-{time.time_ns()}", "doc-0/0/0")
-    _asked(client, "POST", _work(project, task, "doc-0/0/0"), {"inserts": [_box(n) for n in range(each)], "base_version": 0})
+    for revision, start in enumerate(range(0, each, MOST_A_SAVE)):
+        boxes = [_box(n) for n in range(start, min(each, start + MOST_A_SAVE))]
+        _asked(client, "POST", _work(project, task, "doc-0/0/0"), {"inserts": boxes, "base_version": revision})
     _asked(client, "POST", f"/tasks/{task}/events", {"event": "submit"})
     with rig.database.connect() as conn:
         copied = (labels // each - 1, task)
@@ -227,7 +233,10 @@ def _runs(url: str, token: str, project: str, run: Run, copy: Copy) -> dict[str,
                 continue
             if not read.is_success:
                 continue
-            state, now = read.json()["project"], round(time.perf_counter() - began, 2)
+            detail, now = read.json(), round(time.perf_counter() - began, 2)
+            state = detail["project"]
+            # A release before schema revision 11 keeps a project's exports in the project.
+            exports = detail.get("recent_exports", state.get("exports", []))
             if "publish" in wanted - ended.keys() and state["state"] in {"published", "publish_failed"}:
                 ended["publish"] = {
                     "state": state["state"],
@@ -235,8 +244,8 @@ def _runs(url: str, token: str, project: str, run: Run, copy: Copy) -> dict[str,
                     "rows": (state.get("published") or {}).get("rows"),
                     "error": state.get("publish_error"),
                 }
-            if "export" in wanted - ended.keys() and state["exports"] and state["exports"][-1]["state"] != "writing":
-                last = state["exports"][-1]
+            if "export" in wanted - ended.keys() and exports and exports[-1]["state"] != "writing":
+                last = exports[-1]
                 ended["export"] = {"state": last["state"], "seconds": now, "rows": last["rows"], "error": last["error"]}
         if asking is not None:
             asking.join(timeout=5)

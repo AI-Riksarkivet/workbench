@@ -35,8 +35,9 @@ from pydantic import BaseModel
 
 from annotator.projects import lakehouse
 from annotator.projects.lakehouse import CatalogPublisher
-from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishRefusal, encode_batch
+from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, PublishRefusal
 from annotator.projects.saga import PublishRun
+from tests.published import body_of
 from tests.sjobod_doors import DoorLedger
 from workbench.exceptions import ServiceUnavailableError
 
@@ -46,7 +47,7 @@ KEY = "6f1c3b9e-2d4a-5b8c-9e0f-1a2b3c4d5e6f"
 
 
 def _body(rows: int = 1) -> bytes:
-    return encode_batch(
+    return body_of(
         [
             dict.fromkeys(PUBLISHED_LABELS_SCHEMA.names)
             | {
@@ -238,5 +239,5 @@ async def test_a_namespace_the_catalog_will_not_describe_refuses_the_publish_nam
     catalog.namespaces = {"acme": {}, "acme$published": {}}
     catalog.refused = {"acme$published"}
 
-    with pytest.raises(PublishRefusal, match=r"does not let the workbench read namespace acme\$published"):
+    with pytest.raises(PublishRefusal, match=r"The workbench may not read acme\$published"):
         await CatalogPublisher(catalog.url, source="lake", session=lance.Session()).requires_run("acme$published")

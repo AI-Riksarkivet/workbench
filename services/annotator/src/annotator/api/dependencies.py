@@ -1,6 +1,6 @@
 """DI aliases for the annotator service — the lance-ns ``api/dependencies.py`` convention.
 
-Annotated aliases over ``app.state`` come from the shared kernel; the state store and the publish runner are the
+Annotated aliases over ``app.state`` come from the shared kernel; the state store and the runner are the
 annotator's own, built by its lifespan (`annotator.main`).
 """
 
@@ -12,13 +12,13 @@ from fastapi import Depends, Request
 
 from annotator.core.config import AnnotatorSettings
 from annotator.model_endpoint.client import ModelEndpoint
-from annotator.projects.lakehouse import PublishRunner
+from annotator.projects.runner import Runner
 from annotator.state.store import AnnotatorStore
 from workbench.exceptions import ServiceUnavailableError
 from workbench.media.deps import DatasetParam, StateDep
 
 
-__all__ = ["DatasetParam", "EndpointDep", "PublishRunnerDep", "StateDep", "StoreDep"]
+__all__ = ["DatasetParam", "EndpointDep", "RunnerDep", "StateDep", "StoreDep"]
 
 #: Why the project and task plane answers 503 when the lifespan opened no state store.
 NO_STATE_STORE = "the annotator names no state database (ANNOTATOR_STATE_HOST is unset)"
@@ -32,10 +32,10 @@ def get_store(request: Request) -> AnnotatorStore:
     return store
 
 
-def get_publish_runner(request: Request) -> PublishRunner:
-    runner: PublishRunner | None = getattr(request.app.state, "publish_runner", None)
+def get_runner(request: Request) -> Runner:
+    runner: Runner | None = getattr(request.app.state, "runner", None)
     if runner is None:
-        raise ServiceUnavailableError(f"the publish runner is unavailable: {NO_STATE_STORE}")
+        raise ServiceUnavailableError(f"the publish and export runner is unavailable: {NO_STATE_STORE}")
     return runner
 
 
@@ -49,4 +49,4 @@ def get_model_endpoint(state: StateDep) -> ModelEndpoint:
 
 StoreDep = Annotated[AnnotatorStore, Depends(get_store)]
 EndpointDep = Annotated[ModelEndpoint, Depends(get_model_endpoint)]
-PublishRunnerDep = Annotated[PublishRunner, Depends(get_publish_runner)]
+RunnerDep = Annotated[Runner, Depends(get_runner)]

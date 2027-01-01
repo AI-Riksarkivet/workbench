@@ -177,11 +177,16 @@
 		detail?.project.state === 'draft' || detail?.project.state === 'labeling',
 	);
 
-	// The publish saga narrates its steps onto the project document, which moves no other signal: while the project is
-	// publishing, it is read again every 2 s, and not at all once it settles.
+	// A publish or an export is written in the background and says how far it came on its own record. That it started or
+	// ended is told live; each step is not, since a change is asked of everyone who has the project open (ADR 0054). So while
+	// one is being written the screen that shows how far it came reads the project again every 2 s, and no other does.
+	const writing = $derived(
+		detail?.project.state === 'publishing' ||
+			!!detail?.recent_exports.some((made) => made.state === 'writing'),
+	);
 	$effect(() => {
-		if (detail?.project.state !== 'publishing') return;
-		const timer = setInterval(refresh, 2000);
+		if (!writing || tab !== 'publish') return;
+		const timer = setInterval(() => void detailRead.reread(), 2000);
 		return () => clearInterval(timer);
 	});
 
@@ -442,8 +447,10 @@
 						<ExportsPanel
 							{project}
 							reach={detail.exports}
+							exports={detail.recent_exports}
 							people={detail.people}
-							settled={!!contributors?.may_publish && (contributors?.total ?? 0) > 0}
+							items={contributors?.total ?? null}
+							settled={!!contributors?.may_publish}
 							mayManage={held.has('can_manage')}
 							mayPublish={held.has('can_publish')}
 							onchanged={refresh}

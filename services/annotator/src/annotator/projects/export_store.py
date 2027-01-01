@@ -44,13 +44,19 @@ logger = logging.getLogger(__name__)
 #: INFO whatever the process's level, so no log line holds a credential.
 logging.getLogger("botocore").setLevel(logging.INFO)
 
-#: The bounds on every call to the store's STS and S3 APIs: botocore's defaults carry no connect or read timeout.
+#: The bounds on every request to the store, botocore's and Lance's alike: what one may take to connect, and in all, which
+#: covers a part of a table's upload (5 MiB at the least). A store that accepts and never answers then ends the exchange
+#: and the card's PUT in about a minute and a half, and a read or a write of the table, which Lance asks for some twelve
+#: times, in about four (measured 2027-01-01, pylance 15.0.0; its own defaults, 30 s and three retries, took twelve).
 _CONNECT_TIMEOUT_S: Final = 5
-_READ_TIMEOUT_S: Final = 60
+_REQUEST_TIMEOUT_S = 20.0
+_LANCE_RETRIES: Final = 1
 #: The store's word for a request its policy does not allow, the one refusal that means the workbench was not granted
 #: where it would write. Any other refusal (a signature or a token it does not take, a clock too far off) is about the
 #: credentials, and says so with the store's code.
 _NOT_ALLOWED: Final = "AccessDenied"
+#: The property of a commit's transaction that says which of its export's batches the commit wrote.
+_BATCH_KEY: Final = "workbench.export_batch"
 _CODE: Final = re.compile(r"<Code>([A-Za-z]+)</Code>")
 
 
@@ -59,9 +65,22 @@ class ExportRefused(ForbiddenError):
     anything is written, or by the store itself."""
 
 
-def not_granted(location: str, why: str) -> ExportRefused:
-    """The one plain reason both refusals give: the location, then why."""
-    return ExportRefused(f"the workbench was not granted {location}: {why}")
+def not_granted(location: str, then: str) -> ExportRefused:
+    """The one plain reason both refusals give: the location, then what to do."""
+    return ExportRefused(f"The workbench may not write to {location}. {then}")
+
+
+#: What a person reads of a store that did not do what it was asked. The address, its own words and its code are in the log.
+NO_ANSWER: Final = "The object store did not answer."
+NOT_KNOWN: Final = "The object store did not accept the workbench's identity. Ask whoever runs the workbench to look at it."
+#: The store's words for a failure of its own and not of the request, which another try may get past.
+_ITS_OWN: Final = frozenset({"InternalError", "ServiceUnavailable", "SlowDown", "RequestTimeout"})
+
+
+def _unavailable(said: str, what: str) -> ServiceUnavailableError:
+    """``said`` for the person, ``what`` happened for the log."""
+    logger.warning("the object store: %s", what)
+    return ServiceUnavailableError(said)
 
 
 class StoreSettings(BaseModel):
@@ -126,7 +145,7 @@ class ExportSession:
         self._botocore = BotocoreSession()
 
     def _config(self, **extra: Any) -> Config:
-        return Config(connect_timeout=_CONNECT_TIMEOUT_S, read_timeout=_READ_TIMEOUT_S, retries={"max_attempts": 3, "mode": "standard"}, **extra)
+        return Config(connect_timeout=_CONNECT_TIMEOUT_S, read_timeout=_REQUEST_TIMEOUT_S, retries={"max_attempts": 3, "mode": "standard"}, **extra)
 
     def keys(self) -> _Keys:
         """The session's keys, exchanged when there are none or they are past half their life.
@@ -140,7 +159,7 @@ class ExportSession:
         try:
             token = self._store.token_file.read_text(encoding="utf-8").strip()
         except OSError as exc:
-            raise ServiceUnavailableError(f"the annotator's token for the object store could not be read at {self._store.token_file}") from exc
+            raise _unavailable(NOT_KNOWN, f"the annotator's token for it could not be read at {self._store.token_file}") from exc
         sts = self._botocore.create_client(
             "sts", region_name=self._store.region, endpoint_url=self._store.sts_url or self._store.url, config=self._config(signature_version=UNSIGNED)
         )
@@ -154,11 +173,9 @@ class ExportSession:
                 Policy=json.dumps(session_policy(self._bucket, self._root), separators=(",", ":")),
             )
         except ClientError as exc:
-            raise ServiceUnavailableError(
-                f"the object store's STS refused the workbench's identity for {self._location} ({_code_of(exc) or 'no code'})"
-            ) from None
+            raise self._refused(_code_of(exc), exchanging=True) from None
         except BotoCoreError:
-            raise ServiceUnavailableError(f"the object store's STS did not answer at {self._store.sts_url or self._store.url}") from None
+            raise _unavailable(NO_ANSWER, f"its STS did not answer at {self._store.sts_url or self._store.url}") from None
         credentials = answer["Credentials"]
         self._keys = _Keys(
             access_key_id=credentials["AccessKeyId"],
@@ -179,10 +196,14 @@ class ExportSession:
             "aws_region": self._store.region,
             "allow_http": str(self._store.url.startswith("http://")).lower(),
             "virtual_hosted_style_request": "false",
+            "connect_timeout": f"{_CONNECT_TIMEOUT_S}s",
+            "timeout": f"{_REQUEST_TIMEOUT_S * 1000:.0f}ms",
+            "client_max_retries": str(_LANCE_RETRIES),
         }
 
-    def table_rows(self, uri: str) -> tuple[int, int] | None:
-        """The table's latest version and how many rows it holds, or None where there is no table at ``uri``.
+    def stands(self, uri: str) -> tuple[int, int | None] | None:
+        """The table's latest version and the batch that version wrote (None where another writer made it), or None where
+        there is no table at ``uri``.
 
         Raises:
             ExportRefused: The store refused the read.
@@ -196,18 +217,29 @@ class ExportSession:
         except OSError as exc:
             raise self._lance_error(exc) from None
         try:
-            return dataset.version, dataset.count_rows()
+            # What the commit itself says, kept in its transaction (`lance_docs` PROVENANCE § transaction properties).
+            said = dataset.read_transaction(dataset.version)
+            batch = (said.transaction_properties or {}).get(_BATCH_KEY) if said is not None else None
+            return dataset.version, None if batch is None else int(batch)
         except (OSError, ValueError) as exc:
             raise self._lance_error(exc) from None
 
-    def write(self, table: pa.Table, uri: str, *, create: bool) -> int:
-        """Write ``table`` at ``uri``: the table's create, or an append. Answers the version it committed.
+    def write(self, table: pa.Table, uri: str, *, batch: int) -> int:
+        """Write ``table`` at ``uri`` as the export's batch ``batch``, counted from 0: the table's create, or an append,
+        its commit naming the batch. Answers the version it committed.
 
         Raises:
             ExportRefused: The store refused the write.
         """
         try:
-            written = lance.write_dataset(table, uri, mode="create" if create else "append", storage_options=self.storage_options(), session=self._session)
+            written = lance.write_dataset(
+                table,
+                uri,
+                mode="create" if batch == 0 else "append",
+                storage_options=self.storage_options(),
+                session=self._session,
+                transaction_properties={_BATCH_KEY: str(batch)},
+            )
         except (OSError, ValueError) as exc:
             raise self._lance_error(exc) from None
         return written.version
@@ -232,9 +264,9 @@ class ExportSession:
         try:
             s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type)
         except ClientError as exc:
-            raise self._refused(_code_of(exc), "the store refused the write") from None
+            raise self._refused(_code_of(exc)) from None
         except BotoCoreError:
-            raise ServiceUnavailableError(f"the object store did not answer at {self._store.url}") from None
+            raise _unavailable(NO_ANSWER, f"it did not answer at {self._store.url}") from None
 
     def scrub(self, text: str) -> str:
         """``text`` with the session's keys and the token it was exchanged for blanked, so no error the store or Lance
@@ -247,11 +279,14 @@ class ExportSession:
                 text = text.replace(secret, "[redacted]")
         return text
 
-    def _refused(self, code: str, what: str) -> ExportRefused | ServiceUnavailableError:
-        """The store's refusal: not granted for ``AccessDenied``, its credentials refused for any other code."""
-        if code == _NOT_ALLOWED:
-            return not_granted(self._location, f"{what} ({code}); the platform's grant and this deployment's must agree")
-        return ServiceUnavailableError(f"the object store refused the workbench's credentials for {self._location} ({code or 'no code'})")
+    def _refused(self, code: str, *, exchanging: bool = False) -> ExportRefused | ServiceUnavailableError:
+        """The store's refusal: not granted for a write's ``AccessDenied``, no answer for a failure of its own, and the
+        workbench's credentials refused for any other code, as for every refusal while ``exchanging`` them."""
+        what = f"it refused {'the exchange' if exchanging else 'a request'} for {self._location} ({code or 'no code'})"
+        if code == _NOT_ALLOWED and not exchanging:
+            logger.warning("the object store: %s; the platform's grant and this deployment's must agree", what)
+            return not_granted(self._location, "Ask whoever runs the object store to allow it.")
+        return _unavailable(NO_ANSWER if code in _ITS_OWN else NOT_KNOWN, what)
 
     def _lance_error(self, exc: Exception) -> ExportRefused | ServiceUnavailableError:
         """Lance's error as the export's: the store's refusal by its code, any other the store not answering, scrubbed.
@@ -261,8 +296,8 @@ class ExportSession:
         1.0.3, 2026-12-03)."""
         text = str(exc)
         if (code := _CODE.search(text)) is not None:
-            return self._refused(code.group(1), "the store refused the write")
-        return ServiceUnavailableError(f"the object store did not answer for {self._location}: {self.scrub(text)[:500]}")
+            return self._refused(code.group(1))
+        return _unavailable(NO_ANSWER, f"a request for {self._location} did not end: {self.scrub(text)[:500]}")
 
 
 def _code_of(exc: ClientError) -> str:

@@ -318,6 +318,10 @@ class PublishBatch(BaseModel):
     #: byte budget is then, so no row is written twice or skipped.
     start: int = Field(ge=0)
     end: int = Field(ge=0)
+    #: The item that holds the batch's first row, and which of its rows that is: where a run that writes the batch starts
+    #: reading. An item's rows may fill several batches.
+    first_task: str = ""
+    first_row: int = Field(default=0, ge=0)
     #: The SHA-256 of the Arrow body first sent under the batch's key, None until it is first sent. A resend under that
     #: key must carry the same bytes (the catalog refuses another body under a used key), so a later run re-encodes the
     #: batch and sends it only when it encodes to these.
@@ -333,26 +337,50 @@ class PublishBatch(BaseModel):
         return self.end - self.start
 
 
+#: What a published or exported table's schema says (`annotator.projects.publish.table_metadata`), in its order. A JSONB
+#: object gives its keys back in an order of its own, and every run must encode a batch to the bytes its digest is of.
+type TableMetadata = tuple[tuple[str, str], ...]
+
+
+class PublishInputs(BaseModel):
+    """What a publish names as its run's inputs: every catalog table its items came from, at the version each was
+    captured at, and how many sources could name none."""
+
+    #: ``(table id, version)``, sorted: each distinct pair the items captured.
+    tables: list[tuple[str, int]] = Field(default_factory=list)
+    #: Sources that name no input: a table recorded with no captured version, and items whose source names no table.
+    uncaptured: int = 0
+    #: Captured table versions of a source other than the lakehouse: recorded in the published rows (`item_table`), and
+    #: never an input, since a lakehouse commit names only the lakehouse's own tables.
+    outside: int = 0
+
+
 class PublishWrites(BaseModel):
     """What a publish in progress has written: what stands when a run is cut short, and where the next run resumes."""
 
     table_id: str
     batches: int = Field(ge=1)
     rows: int = Field(ge=0)
+    shapes: int = Field(ge=0)
     #: Every batch of the publish, planned when it first ran.
     planned: list[PublishBatch] = Field(default_factory=list)
+    #: What the table's schema says and what the run read, decided with the batches: a later run writes the rest of them
+    #: without reading the project's items over.
+    metadata: TableMetadata
+    inputs: PublishInputs
+    #: An item was reopened after the publish failed with part of it written: what the batches hold is not what the
+    #: project says any more, so none of them is written again.
+    outdated: bool = False
 
     @property
     def written(self) -> list[PublishBatch]:
         """The batches whose write was answered, in order."""
         return [batch for batch in self.planned if batch.version is not None]
 
-    def standing(self) -> str:
-        """What stands, in words a failure carries."""
-        written = self.written
-        if not written:
-            return f"nothing was written to {self.table_id} yet"
-        return f"{self.table_id} stands at version {written[-1].version}, holding {len(written)} of {self.batches} batches"
+    @property
+    def sent(self) -> bool:
+        """Whether any batch was ever sent, answered or not."""
+        return any(batch.first_sent_at is not None for batch in self.planned)
 
 
 class PublishFence(BaseModel):
@@ -363,7 +391,7 @@ class PublishFence(BaseModel):
 
     #: The publish the run drives: the project's `pending_publish_id` when the run started (None when it carries none).
     publish_id: str | None
-    #: The lease holder the run claimed under (`PublishRunner.owner`); None for a run driven with no lease, as the
+    #: The lease holder the run claimed under (`Runner.owner`); None for a run driven with no lease, as the
     #: saga's own tests drive it.
     owner: str | None = None
 
@@ -448,9 +476,9 @@ class ProjectExport(BaseModel):
     """One export of a project's accepted labels to one of its targets: what it writes, where, and how far it got.
 
     Its id is the ``publish_id`` of every row it writes and its instant their ``published_at``, both fixed when it starts,
-    so a resumed run builds the same rows. Its batches are planned once, like a publish's, and each is judged landed by the
-    rows its table holds (`annotator.projects.exports`). A run holds it under a lease (``holder``, ``lease_until`` on the
-    database's clock): one run at a time writes it."""
+    so a later run builds the same rows. Its batches are planned once, like a publish's, and each is judged landed by the
+    rows its table holds (`annotator.projects.exports`). A row of its own, which one run at a time writes under a lease
+    (`annotator.state.store`)."""
 
     export_id: str = Field(default_factory=new_id)
     target_id: str
@@ -461,19 +489,32 @@ class ProjectExport(BaseModel):
     uri: str
     exported_at: datetime
     started_by: str
+    #: Who last had it go on after it failed, whose export it then is on the audit trail.
+    resumed_by: str | None = None
     state: ExportState = ExportState.WRITING
+    #: How many items the project held when the export started, and how many its first read has taken.
+    items: int | None = None
+    items_read: int = 0
     rows: int | None = None
     batches: list[PublishBatch] = Field(default_factory=list)
     #: The table's version once every batch landed.
     version: int | None = None
     error: str | None = None
     finished_at: datetime | None = None
-    holder: str | None = None
-    lease_until: datetime | None = None
+    #: What the table's schema says, decided with the batches, for a later run to go on by; let go once it is written.
+    metadata: TableMetadata = ()
+    #: Whether an export that failed may go on where it stopped. Not one whose project's items changed since, nor one
+    #: whose table is not as it left it: a new export takes its place.
+    resumable: bool = True
 
     @property
     def batches_written(self) -> int:
         return sum(1 for batch in self.batches if batch.version is not None)
+
+    @property
+    def asked_by(self) -> str:
+        """Who last started it."""
+        return self.resumed_by or self.started_by
 
 
 #: The most targets one project names, and the most exports it keeps on record (the oldest finished ones go first).
@@ -836,10 +877,9 @@ class AnnotationProject(BaseModel):
     pending_writes: PublishWrites | None = None
     #: Every publish given up after it failed, oldest first: each partial table it left in the lakehouse, findable here.
     abandoned_publishes: list[AbandonedPublish] = Field(default_factory=list)
-    #: Where a manager lets this project's accepted labels be exported besides the lakehouse (ADR 0039), and the exports
-    #: made to them, newest last.
+    #: Where a manager lets this project's accepted labels be exported besides the lakehouse (ADR 0039); the
+    #: exports made to them are rows of their own (:class:`ProjectExport`).
     export_targets: list[ExportTarget] = Field(default_factory=list, max_length=MAX_EXPORT_TARGETS)
-    exports: list[ProjectExport] = Field(default_factory=list)
     #: The saga's current step while PUBLISHING — A4's "surface where a publish is, not just a
     #: spinner". Written by `note_progress`, cleared when a publish starts (retry) or succeeds; on
     #: `publish_failed` it is KEPT: it names the step that was running when the attempt died.
@@ -856,7 +896,7 @@ class AnnotationProject(BaseModel):
     @property
     def principals(self) -> set[str]:
         """Everyone the project's own record names: who made it, set its automatic acceptance, picked a replica, published
-        it or gave a publish up, and named or exported to a target."""
+        it or gave a publish up, and named a target."""
         named = [
             self.created_by,
             self.auto_accept.set_by,
@@ -865,7 +905,6 @@ class AnnotationProject(BaseModel):
             *(pick.by for pick in self.adjudications.values()),
             *(publish.abandoned_by for publish in self.abandoned_publishes),
             *(target.added_by for target in self.export_targets),
-            *(export.started_by for export in self.exports),
         ]
         return {principal for principal in named if principal}
 

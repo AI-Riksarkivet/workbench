@@ -45,13 +45,13 @@ from lance.namespace import RestAdapter
 from lance_namespace import CreateNamespaceRequest, DropTableRequest, LanceNamespace, NamespaceAlreadyExistsError, TableNotFoundError
 
 from annotator.projects.models import Shape
-from annotator.projects.publish import build_plan, encode_batch, table_metadata
+from annotator.projects.publish import table_metadata
 from scripts.readings import scale_store
 from scripts.readings.people_readings import ADMIN_PORT, CATALOG_PORT, STORE_PORT, _process, _until, _url
 from scripts.readings.scale_readings import _commit, _load, _wait_for_quiet
 from scripts.readings.scale_stack import ROOT, RUSTFS_PORT
 from tests.media_catalog import lake, lakehouse_rest
-from tests.published import labelled, project
+from tests.published import body_of, labelled, planned, project
 from workbench.lancekit.keys import unit_key
 from workbench.published_labels import ROW_COUNT_KEY
 
@@ -92,8 +92,8 @@ def _tables() -> Iterator[pa.Table]:
         )
         for item in range(1000)
     ]
-    plan = build_plan(of, items, publish_id=PUBLISH, published_at=datetime(2026, 12, 1, tzinfo=UTC))
-    sample = pa.ipc.open_stream(encode_batch(plan.rows, {**table_metadata(of, plan, batches=1), ROW_COUNT_KEY: str(LABELS)})).read_all()
+    plan = planned(of, items, publish_id=PUBLISH, published_at=datetime(2026, 12, 1, tzinfo=UTC))
+    sample = pa.ipc.open_stream(body_of(plan.rows, {**table_metadata(of, plan), ROW_COUNT_KEY: str(LABELS)})).read_all()
     rows = int(WRITE_BYTES / (sample.nbytes / sample.num_rows)) // LABELS_EACH * LABELS_EACH
     many = pa.concat_tables([sample] * (rows // sample.num_rows + 1)).combine_chunks()
     for start in range(0, LABELS, rows):

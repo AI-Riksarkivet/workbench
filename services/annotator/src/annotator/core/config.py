@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self
+from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import Field, StringConstraints, model_validator
 
@@ -53,6 +53,12 @@ def refuse_unsafe_state_connection(host: str, sslmode: str, ca_file: Path | None
         raise ValueError(f"ANNOTATOR_STATE_USER logs in with no credential, which only a database on the loopback takes; {host} is not")
 
 
+#: The most one publish or export run holds of a project: a part of its items, and one batch as the Arrow it is sent as
+#: and encoded (`annotator.projects.parts`), whatever the project's size. The most was 164 MiB, for a moment, over an item
+#: that is one polygon of 8 MiB: docs/PERFORMANCE.md § A publish and an export of any size.
+RUN_BYTES: Final = 176 * 1024 * 1024
+
+
 class AnnotatorSettings(GovernedMediaSettings):
     #: A descriptor that cannot be checked is a 503 here, never a plain table: the doors labelling a dataset's items
     #: would otherwise answer, mid-labelling, that it has no descriptor.
@@ -69,10 +75,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: (:meth:`publish_target`), which the publish creates when missing, so one organisation's readers are granted that
     #: namespace and read no other's labels.
     publish_warehouse: str = Field(default="annotations", pattern=rf"^{CONTROL_ID_PATTERN}$", alias="ANNOTATOR_PUBLISH_WAREHOUSE")
-    #: The most bytes one publish write's Arrow body is cut to (`annotator.projects.publish.batch_bounds`), decided when a
+    #: The most bytes one publish write's Arrow body is cut to (`annotator.projects.publish.Planner`), decided when a
     #: publish first runs and kept by every later run of it. The catalog refuses a body over 256 MiB; a batch is held
     #: whole in this process and the catalog's while it is written, within `workbench.lancekit.catalog.WRITE_TIMEOUT_S`.
-    publish_batch_bytes: int = Field(default=16 * 1024 * 1024, ge=1, le=128 * 1024 * 1024, alias="ANNOTATOR_PUBLISH_BATCH_BYTES")
+    #: At most the default, which is what a run is reserved for (`RUN_BYTES`): a run holds its batch some four times over.
+    publish_batch_bytes: int = Field(default=16 * 1024 * 1024, ge=1, le=16 * 1024 * 1024, alias="ANNOTATOR_PUBLISH_BATCH_BYTES")
     #: How long the lakehouse keeps an `Idempotency-Key`'s record, past which a resend under it runs as a new request:
     #: Sjöbod's `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`, 86,400 by default (Sjöbod `services/catalog/src/catalog/core/config.py`
     #: at `28ac5c505`; the published contract states the key's semantics, not its lifetime). A batch first sent longer
@@ -114,19 +121,18 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: How long one statement may wait for another request's lock before the database cancels it.
     state_lock_timeout_seconds: float = Field(default=10.0, gt=0, le=3600, alias="ANNOTATOR_STATE_LOCK_TIMEOUT_SECONDS")
 
-    #: How long a publish run's lease on its project lasts past each renewal. A live run renews it every third of it by
-    #: a heartbeat whatever step it is in (`PublishRunner`), and before each step, send and wait, so the lease lapses
-    #: only when its process stops renewing (frozen, or cut off from the database); every write of such a run is then
-    #: fenced out (`PublishFence`) and another replica's re-drive takes the publish over within a lease and a sweep. Each
-    #: step records its start (`publish_progress_at`, shown on the Publish screen), and every call it makes is bounded:
-    #: a send by 120 s (`workbench.lancekit.catalog.WRITE_TIMEOUT_S`), a wait on a key an unfinished request holds by
-    #: 160 s (`IN_FLIGHT_WAITS_S`), a store statement by its timeout.
-    publish_lease_seconds: int = Field(default=300, ge=240, le=3600, alias="ANNOTATOR_PUBLISH_LEASE_SECONDS")
-    #: How often each replica looks for publishes no live run holds, with jitter of up to a fifth either way.
-    publish_redrive_seconds: float = Field(default=30.0, gt=0, le=600, alias="ANNOTATOR_PUBLISH_REDRIVE_SECONDS")
-    #: The most publish runs one replica drives at once. Each run takes a pooled connection only for one store call at a
-    #: time, and this keeps runs from crowding the pool requests are served from.
-    publish_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_PUBLISH_CONCURRENCY")
+    #: How long a run's lease lasts past each renewal: a publish's on its project, an export's on its own row. A live run
+    #: renews it every third of it by a heartbeat whatever step it is in (`annotator.projects.runner`), and a publish before
+    #: each step, send and wait, so the lease lapses only when its process stops renewing (frozen, killed, or cut off from
+    #: the database); every write of such a run is then fenced out and another replica's sweep takes the work over within a
+    #: lease and a sweep. Every call a run makes is bounded: a send by 120 s (`workbench.lancekit.catalog.WRITE_TIMEOUT_S`),
+    #: a wait on a key an unfinished request holds by 160 s (`IN_FLIGHT_WAITS_S`), a store statement by its timeout.
+    run_lease_seconds: int = Field(default=300, ge=240, le=3600, alias="ANNOTATOR_RUN_LEASE_SECONDS")
+    #: How often each replica looks for publishes and exports no live run holds, with jitter of up to a fifth either way.
+    run_redrive_seconds: float = Field(default=30.0, gt=0, le=600, alias="ANNOTATOR_RUN_REDRIVE_SECONDS")
+    #: The most runs one replica drives at once, publishes and exports together. Each takes a pooled connection only for
+    #: one store call at a time, and holds at most `RUN_BYTES`, which the pod's memory budget reserves.
+    run_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_RUN_CONCURRENCY")
 
     #: Live updates (ADR 0040, `annotator.live`). The most live streams one replica holds, and the most of one person's
     #: (a tab with a project open holds one); one more is refused, 503 and 429, and that tab reads on focus instead.
@@ -160,16 +166,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     #: Where the platform granted the workbench to write, as git declares it (`s3://<bucket>[/<prefix>]`): a target outside
     #: every one of these is refused before anything is written. The store's own policy is the enforcement.
     export_grants: list[ExportLocation] = Field(default_factory=list, max_length=32, alias="ANNOTATOR_EXPORT_GRANTS")
-    #: How long an export run's lease on its record lasts past each renewal; a run renews it every third of it.
-    #: The most export runs one replica writes at once; one more is refused until a run ends. Each run takes a pooled
-    #: connection only for one store call at a time.
-    export_concurrency: int = Field(default=2, ge=1, le=20, alias="ANNOTATOR_EXPORT_CONCURRENCY")
-    export_lease_seconds: int = Field(default=300, ge=2, le=3600, alias="ANNOTATOR_EXPORT_LEASE_SECONDS")
 
     def reserved_memory(self) -> dict[str, int]:
-        """The media plane's parts, and the session of each publish and export run there may be at once (`CatalogPublisher`,
-        `ExportSession`)."""
-        return {**super().reserved_memory(), "runs' own sessions": (self.publish_concurrency + self.export_concurrency) * OWN_SESSION_BYTES}
+        """The media plane's parts, and what each publish or export run there may be at once holds: its session
+        (`CatalogPublisher`, `ExportSession`) and its rows."""
+        return {**super().reserved_memory(), "publish and export runs": self.run_concurrency * (OWN_SESSION_BYTES + RUN_BYTES)}
 
     @model_validator(mode="after")
     def _default_is_annotatable(self) -> Self:
@@ -230,16 +231,11 @@ class AnnotatorSettings(GovernedMediaSettings):
     @model_validator(mode="after")
     def _validate_state(self) -> Self:
         """A state connection that could not verify its server, or that would cross the network unencrypted, fails here,
-        and so do publish runs that could take every pooled connection."""
-        if self.publish_concurrency + self.export_concurrency >= self.state_pool_size:
+        and so do runs that could take every pooled connection."""
+        if self.run_concurrency >= self.state_pool_size:
             raise ValueError(
-                f"ANNOTATOR_PUBLISH_CONCURRENCY ({self.publish_concurrency}) and ANNOTATOR_EXPORT_CONCURRENCY ({self.export_concurrency}) together must stay "
-                f"below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), so their runs never hold every connection requests are served from"
-            )
-        if self.publish_concurrency >= self.state_pool_size:
-            raise ValueError(
-                f"ANNOTATOR_PUBLISH_CONCURRENCY ({self.publish_concurrency}) must stay below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), "
-                "so publish runs never hold every connection requests are served from"
+                f"ANNOTATOR_RUN_CONCURRENCY ({self.run_concurrency}) must stay below ANNOTATOR_STATE_POOL_SIZE ({self.state_pool_size}), "
+                "so runs never hold every connection requests are served from"
             )
         if self.state_host is not None:
             refuse_unsafe_state_connection(self.state_host, self.state_sslmode, self.state_ca_file, self.state_logins, self.state_user)

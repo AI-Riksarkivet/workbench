@@ -19,6 +19,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import Future
 from contextlib import ExitStack
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from fastapi.testclient import TestClient
 from starlette.types import Message
 
 from annotator.core.config import AnnotatorSettings
-from annotator.projects.models import Task
+from annotator.projects.models import ExportKind, ExportState, ExportTarget, ProjectExport, Task
 from tests.annotator_replica import FAR, PERSON_HEADER, Caught, Store, replica_app, served_replica
 from tests.media_catalog import write_table
 from tests.openfga import OpenFgaStore
@@ -330,6 +331,41 @@ def test_a_change_is_told_only_to_those_the_doors_would_let_read_it(replica: Cal
 
     assert ritas.next() == "end:forbidden"
     assert ritas.ended()
+
+
+def test_an_export_is_told_as_it_starts_ends_and_is_resumed_and_not_for_each_of_its_batches(
+    replica: Callable[..., Replica], openfga_store: OpenFgaStore, state_database: StateDatabase
+) -> None:
+    """rex has the project open while alice exports it: he is told when there is something new to read, and a batch
+    written in between is not such a thing, since every change is asked of everyone who has the project open."""
+    annotator = replica()
+    created = annotator.as_("alice").post("/projects", json={"tenant": "acme", "slug": "letters"})
+    project = created.json()["project_id"]
+    store, portal = annotator.client.app.state.store, annotator.client.portal
+    assert portal is not None
+    openfga_store.write(("user:keycloak~rex", "reviewer", f"project:{project}"))
+    source = {"kind": "chunks", "keys": [UNIT], "where": DATASET}
+    annotator.seed(Task.model_validate({"task_id": "t1", "project_id": project, "state": "skipped", "source": source, "media": {"kind": "image"}}))
+    portal.call(store.add_export_target, project, ExportTarget(target_id="t", kind=ExportKind.LANCE, location="s3://exports"))
+    annotator.fires(project, "open")
+    annotator.fires(project, "freeze")
+    annotator.hears()
+    rexs = annotator.opens("rex", project)
+    assert rexs.next() == "ready"
+
+    def changed(change: Callable[[ProjectExport, datetime], None]) -> None:
+        portal.call(store.claim_exports, "run", 300)
+        portal.call(store.change_export, "e1", "run", change)
+
+    portal.call(partial(store.begin_export, project, target_id="t", export_id="e1", uri="s3://exports/e1.lance", started_by="alice"))
+    assert rexs.next() == "change:items"
+    changed(lambda export, _now: setattr(export, "items_read", 1))
+    _announced(state_database, project, ["t1"])
+    assert rexs.next() == "change:task:t1", "a step of the export was told"
+    changed(lambda export, _now: setattr(export, "state", ExportState.FAILED))
+    assert rexs.next() == "change:items"
+    portal.call(store.resume_export, project, "e1", "alice")
+    assert rexs.next() == "change:items"
 
 
 def test_a_change_made_through_one_replica_reaches_a_stream_another_replica_holds(

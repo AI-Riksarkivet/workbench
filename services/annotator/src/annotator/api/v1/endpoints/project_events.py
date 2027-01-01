@@ -27,7 +27,7 @@ from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from annotator.annotations.access import work_unit
-from annotator.api.dependencies import EndpointDep, PublishRunnerDep, StoreDep
+from annotator.api.dependencies import EndpointDep, RunnerDep, StoreDep
 from annotator.api.security import (
     READS_DATASET,
     AuthorizerDep,
@@ -249,7 +249,7 @@ async def fire_project_event(
     checker: CheckerDep,
     subject: CurrentSubject,
     store: StoreDep,
-    runner: PublishRunnerDep,
+    runner: RunnerDep,
     caller: CallerDep,
     state: StateDep,
 ) -> AnnotationProject:
@@ -289,7 +289,7 @@ async def fire_project_event(
     updated = await store.fire_project(project_id, event=payload.event, actor=subject, target_namespace=target)
 
     if payload.event == "publish":
-        runner.spawn(project_id)
+        runner.spawn_publish(project_id)
     audit(AnnotatorAuditAction.PROJECT_TRANSITION, AuditOutcome.SUCCESS, event=payload.event, subject=subject, resource=project_id)
     return updated
 

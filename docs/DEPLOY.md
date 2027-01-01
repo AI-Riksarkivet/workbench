@@ -492,8 +492,12 @@ A platform runs its own identity provider, OpenFGA and secret store, and the cha
   So between the Job's commit and the roll the old pods refuse a send, a claim, a submit, a review and a change of a
   project (reads are served); a refused write writes nothing, and is made again once the new pods serve. From revision 10
   it refuses any project or task whose document carries classes (ADR 0055), so until the roll the old pods refuse every
-  save too, and read an item or a project as one with no classes. Release when few people label and nothing is being
-  published. The Job ends its store token when it ends, which drops its login. A pod applies nothing: it reads
+  save too, and read an item or a project as one with no classes. Revision 11 gives exports rows of their own: it moves each
+  project's past exports there, and fails one that was being written, saying the workbench was updated meanwhile, so it is
+  exported again. Until the roll the old pods show no exports and can start none, and a publish they start is refused. A
+  publish left unfinished goes on by itself when nothing of it was sent yet, or when its table was whole; one with a part
+  written fails saying so, names that table, and is published anew. Release when few people label and nothing is being
+  published or exported. The Job ends its store token when it ends, which drops its login. A pod applies nothing: it reads
   the revision at start and
   refuses to start at any other than its image's, naming both. There are no down migrations: an image with revisions
   meets a schema ahead of it and its pods refuse it; an image from before revisions (the only older one) applies its
@@ -689,7 +693,6 @@ The bound a refusal met (`workbench_refusals_total`, by `bound`):
 | `picture_searches` | pictures searched by at once in a search pod | none: more search replicas |
 | `search_rate` | searches of one person | none; not alerted on |
 | `live_streams`, `live_streams_per_person` | live updates one annotator holds, in all and for one person (not alerted on) | `live.streams`, `live.streamsPerPerson` |
-| `export_runs` | exports one annotator writes at once (2) | none in the chart: more annotator replicas |
 | `database_pool` | the connections of a pod's pool (the annotator's 10) | none in the chart: what holds them, then more replicas |
 | `database_statement` | how long a statement may run, or wait for a lock | `state.statementTimeoutSeconds`, `state.lockTimeoutSeconds` |
 

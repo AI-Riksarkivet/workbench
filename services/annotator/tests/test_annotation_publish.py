@@ -29,12 +29,12 @@ from annotator.projects.publish import (
     NO_SHAPE,
     PUBLISHED_COLUMNS,
     ROW_OVERHEAD_BYTES,
+    BatchRows,
     PublishRefusal,
-    batch_bounds,
-    build_plan,
     row_bytes,
     table_metadata,
 )
+from tests.published import Whole, planned
 
 
 NOW = datetime(2026, 7, 28, 12, 0, tzinfo=UTC)
@@ -82,8 +82,8 @@ def _draft(task_id: str, n: int, author: str = "gina") -> Draft:
     )
 
 
-def _plan(pairs: list[tuple[Task, Draft | None]], project: AnnotationProject | None = None) -> Any:
-    return build_plan(project or _project(), pairs, publish_id=PUBLISH_ID, published_at=NOW)
+def _plan(pairs: list[tuple[Task, Draft | None]], project: AnnotationProject | None = None, *, batch_bytes: int = 16 * 1024 * 1024) -> Whole:
+    return planned(project or _project(), pairs, publish_id=PUBLISH_ID, published_at=NOW, batch_bytes=batch_bytes)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -135,7 +135,7 @@ def test_shape_count_excludes_sentinels_so_a_dataset_is_not_overstated() -> None
 def test_a_non_terminal_task_refuses_the_publish_loudly(state: TaskState) -> None:
     """The project actor's precondition already refused this, so reaching here is a programming
     error. Skipping it quietly would publish a partial dataset that looks complete."""
-    with pytest.raises(PublishRefusal, match="not terminal"):
+    with pytest.raises(PublishRefusal, match="neither accepted nor skipped"):
         _plan([(_task("t0", state), _draft("t0", 1))])
 
 
@@ -210,20 +210,18 @@ def test_an_items_lead_time_is_how_long_it_was_held_to_be_labelled_added_over_it
     }
 
 
-def test_the_drafter_is_carried_separately_from_the_submitter() -> None:
-    """Under `fix_and_accept` the REVIEWER edits the shapes. One collapsed "who did this" field would
-    credit the wrong person — in either direction."""
+def test_the_reviewer_who_fixed_the_labels_is_not_credited_with_them() -> None:
+    """Under `fix_and_accept` the reviewer saves the draft last, so its author is no witness to who annotated the item."""
     task = _task("t0", TaskState.ACCEPTED, submitted_by="gina", reviewed_by="carol", review_action="fix_and_accept")
-    plan = _plan([(task, _draft("t0", 1, author="carol"))])
+    (row,) = _plan([(task, _draft("t0", 1, author="carol"))]).rows
 
-    a = plan.attributions[0]
-    assert (a.annotated_by, a.drafted_by, a.review_action) == ("gina", "carol", "fix_and_accept")
+    assert (row["annotated_by"], row["reviewed_by"], row["review_action"]) == ("gina", "carol", "fix_and_accept")
 
 
 def test_an_accepted_task_with_no_submitter_refuses_the_publish() -> None:
     """Anonymous provenance in the lakehouse is worse than no publish: once written it is
     indistinguishable from the real thing."""
-    with pytest.raises(PublishRefusal, match="anonymous"):
+    with pytest.raises(PublishRefusal, match="Nobody is recorded as having submitted the item"):
         _plan([(_task("t0", TaskState.ACCEPTED, submitted_by=None), _draft("t0", 1))])
 
 
@@ -265,9 +263,9 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
             classes=[LabelClass(name="tug", parent="ship"), LabelClass(name="ship", colour="#aa0000", group=True), LabelClass(name="person")],
         )
     )
-    plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 2)), (_task("t1", TaskState.SKIPPED), None)], project)
+    plan = _plan([(_task("t0", TaskState.ACCEPTED), _draft("t0", 2)), (_task("t1", TaskState.SKIPPED), None)], project, batch_bytes=1)
 
-    metadata = table_metadata(project, plan, batches=3)
+    metadata = table_metadata(project, plan)
 
     assert {key: metadata[key] for key in metadata if key not in ("annotation.project_id", "annotation.publish_id")} == {
         "annotation.task_count": "2",
@@ -283,43 +281,63 @@ def test_table_metadata_is_strings_naming_the_ontology_and_how_many_rows_make_th
     }
 
 
-#: Rows of a plan as the batch cut reads them: a text, and a list of texts, each any length, so a row may cost more than
-#: a whole budget on its own.
-_rows = st.lists(st.fixed_dictionaries({"text": st.text(max_size=300), "names": st.lists(st.text(max_size=20), max_size=4)}), max_size=40)
+#: Items as the batch cut reads them: each the texts of its labels, any length and any number, so a row may cost more than a
+#: whole budget on its own and an item more than several.
+_items = st.lists(st.lists(st.text(max_size=300), max_size=5), max_size=15)
 
 
 @st.composite
-def _cuts(draw: st.DrawFn) -> tuple[list[dict[str, Any]], int]:
-    """Rows and a byte budget: any, or one the first rows fill exactly, the boundary a cut is decided at."""
-    rows = draw(_rows)
-    filled = [sum(row_bytes(row) for row in rows[:n]) for n in range(1, len(rows) + 1)]
+def _cuts(draw: st.DrawFn) -> tuple[list[tuple[Task, Draft | None]], int]:
+    """Items and a byte budget: any, or one the first rows fill exactly, the boundary a cut is decided at."""
+    pairs: list[tuple[Task, Draft | None]] = []
+    for n, texts in enumerate(draw(_items)):
+        draft = _draft(f"t{n:02d}", len(texts))
+        for shape, text in zip(draft.shapes, texts, strict=True):
+            shape.text = text
+        pairs.append((_task(f"t{n:02d}", TaskState.ACCEPTED), draft))
+    costs = [row_bytes(row) for row in _plan(pairs).rows]
+    filled = [sum(costs[:n]) for n in range(1, len(costs) + 1)]
     exact = [st.sampled_from(filled)] if filled else []
-    return rows, draw(st.one_of(st.integers(min_value=1, max_value=4 * ROW_OVERHEAD_BYTES), *exact))
+    return pairs, draw(st.one_of(st.integers(min_value=1, max_value=8 * ROW_OVERHEAD_BYTES), *exact))
 
 
 @given(cut=_cuts())
-def test_every_row_is_in_exactly_one_batch_in_order_and_each_batch_is_within_the_budget_or_one_row(cut: tuple[list[dict[str, Any]], int]) -> None:
-    rows, budget = cut
+def test_every_row_is_in_exactly_one_batch_in_order_and_each_batch_is_within_the_budget_or_one_row(cut: tuple[list[tuple[Task, Draft | None]], int]) -> None:
+    pairs, budget = cut
 
-    bounds = batch_bounds(rows, budget)
+    whole = _plan(pairs, batch_bytes=budget)
 
-    assert bounds[0][0] == 0 and bounds[-1][1] == len(rows), bounds
+    bounds = [(batch.start, batch.end) for batch in whole.batches]
+    assert bounds[0][0] == 0 and bounds[-1][1] == len(whole.rows) == whole.row_count, bounds
     assert all(end == next_start for (_, end), (next_start, _) in itertools.pairwise(bounds)), bounds
     for start, end in bounds:
-        assert end > start or len(rows) == 0, bounds
+        assert end > start or not whole.rows, bounds
         # A row past the budget on its own is a batch of its own; every other batch is within it.
-        assert end - start == 1 or sum(row_bytes(row) for row in rows[start:end]) <= budget, (start, end)
+        assert end - start == 1 or sum(row_bytes(row) for row in whole.rows[start:end]) <= budget, (start, end)
 
 
 @given(cut=_cuts())
-def test_a_batch_ends_only_where_the_next_row_would_take_it_past_the_budget(cut: tuple[list[dict[str, Any]], int]) -> None:
+def test_a_batch_ends_only_where_the_next_row_would_take_it_past_the_budget(cut: tuple[list[tuple[Task, Draft | None]], int]) -> None:
     """The pair of the partition above: a cut of one row a batch, or one that stops short, fails here."""
-    rows, budget = cut
+    pairs, budget = cut
 
-    bounds = batch_bounds(rows, budget)
+    whole = _plan(pairs, batch_bytes=budget)
 
-    for (start, end), _ in itertools.pairwise(bounds):
-        assert sum(row_bytes(row) for row in rows[start : end + 1]) > budget, (start, end)
+    for batch in whole.batches[:-1]:
+        assert sum(row_bytes(row) for row in whole.rows[batch.start : batch.end + 1]) > budget, (batch.start, batch.end)
+
+
+@given(cut=_cuts())
+def test_a_batch_read_from_its_first_item_on_holds_the_rows_planned_for_it_and_no_others(cut: tuple[list[tuple[Task, Draft | None]], int]) -> None:
+    pairs, budget = cut
+    whole = _plan(pairs, batch_bytes=budget)
+
+    for batch in whole.batches:
+        rows = BatchRows(_project(), batch, publish_id=PUBLISH_ID, published_at=NOW)
+        for task, draft in pairs:
+            if task.task_id >= batch.first_task:
+                rows.take(task, draft)
+        assert rows.table({}).column("annotation_id").to_pylist() == [row["annotation_id"] for row in whole.rows[batch.start : batch.end]]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -457,7 +475,7 @@ def test_publish_inputs_name_every_captured_lakehouse_table_version_and_count_th
 
     project = AnnotationProject(project_id="p1", tenant="acme", slug="vasa")
     pairs = [(_pin_task(f"t{i}", table, v, where="lake~acme$notes" if table is None else None), None) for i, (table, v) in enumerate(specs)]
-    plan = build_plan(project, pairs, publish_id="tok", published_at=NOW)
+    plan = planned(project, pairs, publish_id="tok", published_at=NOW)
 
     inputs = publish_inputs(plan, "lake")
 
@@ -470,7 +488,7 @@ def test_every_published_row_names_the_table_and_version_its_item_was_read_from_
     project = AnnotationProject(project_id="p1", tenant="acme", slug="vasa")
     pairs = [(_pin_task("t0", SURVEY, 3), None), (_pin_task("t1", PAGES, 24), None), (_pin_task("t2", None, None, where="lake~acme$notes"), None)]
 
-    plan = build_plan(project, pairs, publish_id="tok", published_at=NOW)
+    plan = planned(project, pairs, publish_id="tok", published_at=NOW)
 
     assert [(row["item_table"], row["item_table_version"]) for row in plan.rows] == [(SURVEY, 3), (PAGES, 24), (None, None)]
 
@@ -518,16 +536,16 @@ def test_a_pick_naming_a_no_longer_accepted_replica_refuses_the_publish() -> Non
     skipped_task = skipped_task.model_copy(update={"state": TaskState.SKIPPED})
     pairs = [(skipped_task, None), _replica_task("g1-r2", "g1", ["ship"])]
 
-    with pytest.raises(PublishRefusal, match="g1-r1"):
-        build_plan(project, pairs, publish_id="tok", published_at=NOW)
+    with pytest.raises(PublishRefusal, match="Pick the best copy again"):
+        planned(project, pairs, publish_id="tok", published_at=NOW)
 
 
 def test_a_pick_for_a_group_absent_from_the_publish_refuses() -> None:
     project = _adjudicated_project(g9="g9-r1")
     pairs = [_replica_task("g1-r1", "g1", ["ship"]), _replica_task("g1-r2", "g1", ["ship"])]
 
-    with pytest.raises(PublishRefusal, match="g9"):
-        build_plan(project, pairs, publish_id="tok", published_at=NOW)
+    with pytest.raises(PublishRefusal, match="Pick the best copy again"):
+        planned(project, pairs, publish_id="tok", published_at=NOW)
 
 
 def test_a_pick_naming_another_groups_member_refuses_the_publish() -> None:
@@ -541,8 +559,8 @@ def test_a_pick_naming_another_groups_member_refuses_the_publish() -> None:
         _replica_task("g1-r1-r2", "g1-r1", ["boat"]),
     ]
 
-    with pytest.raises(PublishRefusal, match="not a member"):
-        build_plan(project, pairs, publish_id="tok", published_at=NOW)
+    with pytest.raises(PublishRefusal, match="Pick the best copy again"):
+        planned(project, pairs, publish_id="tok", published_at=NOW)
 
 
 # --------------------------------------------------------------------------------------------------

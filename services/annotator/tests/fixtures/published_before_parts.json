@@ -1,0 +1,130 @@
+{
+ "1500000": {
+  "batches": [
+   {
+    "rows": 2937,
+    "first": "Item-0002/",
+    "last": "i_tem-0077/s02455",
+    "key": "4c2ae95e-c79b-5a8d-a448-42b3996b18a4",
+    "create": true,
+    "sha256": "71e37df8345be2e6c92e8963a97be39bcfa718e590ed0e5d906d8ab886476aa9"
+   },
+   {
+    "rows": 2926,
+    "first": "i_tem-0077/s02457",
+    "last": "i_tem-0077/s05654",
+    "key": "fdc441fa-2e9e-5539-b72f-2c9cd7857a00",
+    "create": false,
+    "sha256": "cf77e06c07042e6974c73a7e7c8a5eeabacf918edc85a90d6c973f05bc5241d8"
+   },
+   {
+    "rows": 2925,
+    "first": "i_tem-0077/s05655",
+    "last": "i_tem-0077/s08834",
+    "key": "ee6d6e65-4ae6-56b4-b102-67cef4d159d9",
+    "create": false,
+    "sha256": "f46944e8e7bb945f1f6b8c52b4738e181a2c55721332763f811cdcb3e0cad7c0"
+   },
+   {
+    "rows": 1795,
+    "first": "i_tem-0077/s08835",
+    "last": "Åland-0413/s00019",
+    "key": "786988e4-65f3-5b64-9b97-a55583048dc6",
+    "create": false,
+    "sha256": "68117c02681ea95915e746f023eb9e3fa4f6b3917c4de3c2113292c17c547df3"
+   }
+  ],
+  "rows_sha256": "0ee7337b25cbab54b5a060c9fdedf66ade4dd38a1c3748c3a7f7096046517a3e",
+  "inputs": [
+   [
+    "lake~acme$letters$sheets",
+    20
+   ],
+   [
+    "lake~acme$letters$sheets",
+    21
+   ],
+   [
+    "lake~acme$letters$sheets",
+    22
+   ],
+   [
+    "lake~acme$media$pages",
+    20
+   ],
+   [
+    "lake~acme$media$pages",
+    21
+   ],
+   [
+    "lake~acme$media$pages",
+    22
+   ]
+  ],
+  "metadata": {
+   "annotation.project_id": "parity",
+   "annotation.publish_id": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "annotation.task_count": "420",
+   "annotation.accepted_count": "373",
+   "annotation.skipped_count": "47",
+   "annotation.row_count": "10583",
+   "annotation.batch_count": "4",
+   "annotation.review_required": "true",
+   "annotation.classes": "[{\"name\":\"Letter\",\"colour\":\"#aa0000\",\"parent\":null,\"group\":false},{\"name\":\"Seal\",\"colour\":null,\"parent\":\"Letter\",\"group\":false},{\"name\":\"ship\",\"colour\":null,\"parent\":null,\"group\":false},{\"name\":\"ågren\",\"colour\":null,\"parent\":null,\"group\":false}]",
+   "annotation.task_kind": "",
+   "annotation.format_version": "5"
+  }
+ },
+ "16777216": {
+  "batches": [
+   {
+    "rows": 10583,
+    "first": "Item-0002/",
+    "last": "Åland-0413/s00019",
+    "key": "4c2ae95e-c79b-5a8d-a448-42b3996b18a4",
+    "create": true,
+    "sha256": "f17ae4ee3e4fb53ba6737dd52855a3800b9a848851424e1416486feb1593cdab"
+   }
+  ],
+  "rows_sha256": "0ee7337b25cbab54b5a060c9fdedf66ade4dd38a1c3748c3a7f7096046517a3e",
+  "inputs": [
+   [
+    "lake~acme$letters$sheets",
+    20
+   ],
+   [
+    "lake~acme$letters$sheets",
+    21
+   ],
+   [
+    "lake~acme$letters$sheets",
+    22
+   ],
+   [
+    "lake~acme$media$pages",
+    20
+   ],
+   [
+    "lake~acme$media$pages",
+    21
+   ],
+   [
+    "lake~acme$media$pages",
+    22
+   ]
+  ],
+  "metadata": {
+   "annotation.project_id": "parity",
+   "annotation.publish_id": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+   "annotation.task_count": "420",
+   "annotation.accepted_count": "373",
+   "annotation.skipped_count": "47",
+   "annotation.row_count": "10583",
+   "annotation.batch_count": "1",
+   "annotation.review_required": "true",
+   "annotation.classes": "[{\"name\":\"Letter\",\"colour\":\"#aa0000\",\"parent\":null,\"group\":false},{\"name\":\"Seal\",\"colour\":null,\"parent\":\"Letter\",\"group\":false},{\"name\":\"ship\",\"colour\":null,\"parent\":null,\"group\":false},{\"name\":\"ågren\",\"colour\":null,\"parent\":null,\"group\":false}]",
+   "annotation.task_kind": "",
+   "annotation.format_version": "5"
+  }
+ }
+}

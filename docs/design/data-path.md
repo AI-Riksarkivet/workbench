@@ -1626,16 +1626,14 @@ requests over them with no affinity, and any replica serves any request: nothing
 that served the one before it. Read 2026-12-09 from the code at `9f6285fd`. What is shared, and through what:
 
 - **The annotator's state** is its Postgres: a transition locks its rows there, and a publish or an export run holds a
-  lease on its row, so two replicas never drive one run. What happens to a run whose replica stops depends on how it
-  stops. A drain (a rollout, an eviction, `SIGTERM`) cancels the runs in flight, and each releases its lease on the way
-  out (`annotator.projects.lakehouse.PublishDriver.close`): another replica's re-drive claims a publish at its next sweep,
-  within about `ANNOTATOR_PUBLISH_REDRIVE_SECONDS` (30 s, jittered). A replica killed outright (`SIGKILL`, out of memory,
-  its node lost) releases nothing: its publish waits for its lease to expire (`ANNOTATOR_PUBLISH_LEASE_SECONDS`, 300 s
-  by default, `annotator.core.config`) and then for the next sweep, about five and a half minutes in all, since a sweep
-  claims only a publish whose lease is absent or expired. **An export has no re-drive**: a run whose replica stopped,
-  either way, stays stopped until a manager resumes it (`POST /projects/{id}/exports/{export_id}/resume`), which takes it
-  up where its table stands once no run holds its lease (`ANNOTATOR_EXPORT_LEASE_SECONDS`, 300 s by default; a resume
-  while one does is refused). The schema is applied by the release's migration Job alone; a pod
+  lease on its own row, so two replicas never drive one run. Both are run by one runner
+  (`annotator.projects.runner.Runner`), and what happens to a run whose replica stops depends on how it stops. A drain (a
+  rollout, an eviction, `SIGTERM`) cancels the runs in flight, and each gives its lease back on the way out: another
+  replica's sweep claims it within about `ANNOTATOR_RUN_REDRIVE_SECONDS` (30 s, jittered). A replica killed outright
+  (`SIGKILL`, out of memory, its node lost) gives nothing back: its run waits for its lease to expire
+  (`ANNOTATOR_RUN_LEASE_SECONDS`, 300 s by default, `annotator.core.config`) and then for the next sweep, about five and a
+  half minutes in all. The next run goes on from the first batch not written. One claimed three times with no batch written
+  between ends as failed, saying so, and a person may start it again. The schema is applied by the release's migration Job alone; a pod
   checks the revision at start and changes nothing (`annotator.state.migrate.require_schema`, ADR 0042).
 - **DPoP proofs** are recorded in the annotator's Postgres (`dpop_proofs`, `pkg/governed/proof_records.py`): a proof's
   first use is an insert the table's key refuses a second time, so a proof accepted at one replica of any service is

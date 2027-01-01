@@ -26,9 +26,7 @@ audience, read at each call, after the annotator's own `can_publish` check passe
 identity (`kubernetes~system:serviceaccount:<ns>:<sa>`) may write the target, and ``x-lance-originator`` names the person the publish
 is for, so the commit's run names them. The saga outlives the person's request, so it never acts on their token.
 
-:class:`PublishRunner` drives the saga: the `publish` door hands it the project once the transition commits, and each
-replica's re-drive claims any publishing project whose run stopped. A run holds a lease on its project's row, so one
-run at a time drives a publish across every replica.
+`annotator.projects.runner` drives the saga, under a lease, so one run at a time drives a publish across every replica.
 """
 
 from __future__ import annotations
@@ -36,29 +34,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import random
-import socket
-import uuid
-from collections.abc import Awaitable, Callable, Coroutine
-from typing import TYPE_CHECKING, Any, Final
+from collections.abc import Awaitable, Callable
+from typing import Final
 from urllib.parse import quote
 
 import httpx
 import lance
 import lance_namespace
 from lance_namespace import CreateNamespaceRequest, DescribeNamespaceRequest, LanceNamespace
-from opentelemetry.trace import Span
 
-from annotator.core.config import get_annotator_settings
-from annotator.projects.models import PublishFence, PublishFenced
 from annotator.projects.publish import PublishRefusal
-from annotator.projects.run_ends import PUBLISHES, RunEnd, counted
-from annotator.projects.saga import LostLease, Publisher, PublishOutcome, PublishRun, VersionProvenance, not_taken, run_publish
-from workbench import signals
+from annotator.projects.saga import PublishRun, VersionProvenance, not_taken
+from annotator.projects.store_writes import written
 from workbench.deadline import request_within
 from workbench.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
-from workbench.governed.token_exchange import ServiceToken
 from workbench.lancekit.catalog import (
     CALL_TIMEOUT_S,
     CommitOutcomeUnknownError,
@@ -72,10 +61,6 @@ from workbench.lancekit.catalog import (
 )
 from workbench.naming import CATALOG_DELIMITER
 from workbench.sources import SOURCE_SEPARATOR
-
-
-if TYPE_CHECKING:
-    from annotator.state.store import AnnotatorStore
 
 
 logger = logging.getLogger(__name__)
@@ -321,8 +306,8 @@ def _declares_run_rule(client: LanceNamespace, path: list[str], delimiter: str) 
         except ForbiddenError as exc:
             namespace = delimiter.join(path[:depth])
             raise PublishRefusal(
-                f"the catalog does not let the workbench read namespace {namespace}, so whether a publish into it must name its run "
-                "cannot be told: grant the workbench's client a role on the publish target"
+                f"The workbench may not read {namespace} in the lakehouse, so how labels are to be written there cannot be told. "
+                "Ask whoever runs the lakehouse to let it."
             ) from exc
         if (described.properties or {}).get(REQUIRES_RUN_PROPERTY) == "true":
             return True
@@ -351,7 +336,7 @@ async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None,
         if renew is not None:
             await renew()
         try:
-            return await asyncio.to_thread(write)
+            return await written(write)
         except KeyInFlightError as exc:
             wait = next(waits, None)
             if wait is None:
@@ -369,236 +354,3 @@ async def _sent_again[T](what: str, write: Callable[[], T], renew: Renew | None,
         if renew is not None:
             await renew()
         await sleep(wait)
-
-
-# --------------------------------------------------------------------------------------------------
-# The runner
-# --------------------------------------------------------------------------------------------------
-
-
-#: Makes the publisher a run posts through, for the person the publish is for; `None` when there is no catalog to post to.
-type PublisherFactory = Callable[[str], Publisher | None]
-
-
-class PublishRunner:
-    """Drives publishes in this process, each under a lease on its project's row (`AnnotatorStore.claim_publish`).
-
-    A run starts when the publish door's transition commits (`spawn`), or when this replica's re-drive (`start`, every
-    `redrive_seconds` with jitter) finds a publishing project whose lease is absent or expired: one whose run finished
-    without ending the publish, was cancelled at a shutdown, or died with its process. A run renews its lease between
-    the saga's steps and releases it when it ends, and holds no connection between store calls. At most `concurrency`
-    runs go at once in one replica; a publish beyond that waits for the next sweep, here or in another replica.
-
-    A run's lease is renewed by a heartbeat every third of the lease for as long as the run lasts, whatever step it is in
-    (building a plan, encoding a batch, a write and its waits), besides the renewal before each step, send and wait; so a
-    live process never loses its lease to a slow step. Two runs of one publish overlap only when a process stops
-    renewing (frozen, or cut off from the database): every write of the stale one is then fenced out
-    (`annotator.projects.models.PublishFence`), and each write's key makes the overlap safe in the lakehouse.
-    """
-
-    def __init__(
-        self,
-        store: AnnotatorStore,
-        own: ServiceToken | None,
-        *,
-        lease_seconds: int,
-        redrive_seconds: float,
-        concurrency: int,
-        publisher_for: PublisherFactory | None = None,
-        heartbeat_seconds: float | None = None,
-    ) -> None:
-        self._store = store
-        self._own = own
-        self._lease_seconds = lease_seconds
-        #: How often a run's heartbeat renews its lease: a third of the lease unless named.
-        self._heartbeat_seconds = heartbeat_seconds if heartbeat_seconds is not None else lease_seconds / 3
-        self._redrive_seconds = redrive_seconds
-        self._concurrency = concurrency
-        self._publisher_for = publisher_for or self._catalog_publisher
-        #: The name this process's runs claim leases under.
-        self.owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
-        #: The runs in flight, by project: strong references (the event loop holds only a weak one) and the count the
-        #: concurrency bound reads.
-        self._runs: dict[str, asyncio.Task[None]] = {}
-        #: Slots a sweep has promised to the runs it is claiming.
-        self._reserved = 0
-        self._loop_task: asyncio.Task[None] | None = None
-
-    def start(self) -> None:
-        """Start this replica's re-drive: it sweeps at once, then every `redrive_seconds` with jitter."""
-        self._loop_task = asyncio.get_running_loop().create_task(self._redrive())
-
-    async def close(self) -> None:
-        """Stop the re-drive, cancel the runs in flight and wait for them. Each releases its lease on the way out, so
-        another replica claims its publish at its next sweep."""
-        tasks = [*self._runs.values(), *([self._loop_task] if self._loop_task else [])]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-    @property
-    def driving(self) -> frozenset[str]:
-        """The projects this replica has a run of in flight."""
-        return frozenset(self._runs)
-
-    async def idle(self) -> None:
-        """Wait for the runs in flight to end, each having given its lease up: the ones tracked when this is called and
-        any tracked while it waits. A sweep that is still claiming when the last of them ends may start a run after
-        this returns."""
-        while self._runs:
-            await asyncio.gather(*self._runs.values(), return_exceptions=True)
-
-    def spawn(self, project_id: str) -> asyncio.Task[None] | None:
-        """Start a run for the project the door just moved to `publishing`, if this replica has room; otherwise, or
-        when another run holds its lease, the publish is left to a sweep."""
-        if project_id in self._runs or self._busy() >= self._concurrency:
-            return None
-        return self._track(project_id, self._claim_and_drive(project_id))
-
-    async def sweep(self) -> list[str]:
-        """Claim and start runs for the publishing projects no live run holds, up to this replica's free room."""
-        free = self._concurrency - self._busy()
-        if free <= 0:
-            return []
-        self._reserved += free
-        try:
-            with signals.polled(signals.Poll.PUBLISH_SWEEP):
-                claimed = await self._store.claim_publish(self.owner, self._lease_seconds, limit=free, holding=list(self._runs))
-        finally:
-            self._reserved -= free
-        for project_id in claimed:
-            if project_id not in self._runs:
-                self._track(project_id, self._drive(project_id))
-        return claimed
-
-    def _busy(self) -> int:
-        return len(self._runs) + self._reserved
-
-    def _track(self, project_id: str, run: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
-        task = asyncio.get_running_loop().create_task(run)
-        self._runs[project_id] = task
-        task.add_done_callback(lambda _done: self._runs.pop(project_id, None))
-        return task
-
-    async def _redrive(self) -> None:
-        while True:
-            try:
-                await self.sweep()
-            except Exception:
-                logger.exception("the publish re-drive could not sweep; it tries again at its next tick")
-            await asyncio.sleep(self._redrive_seconds * random.uniform(0.8, 1.2))  # noqa: S311 - jitter, not secrecy
-
-    async def _claim_and_drive(self, project_id: str) -> None:
-        if not await self._store.claim_publish(self.owner, self._lease_seconds, project_id=project_id):
-            logger.debug("a publish of %s is held by another run; this one stands down", project_id)
-            return
-        await self._drive(project_id)
-
-    async def _drive(self, project_id: str) -> None:
-        """Run one claimed publish to its end, then give its lease up, whatever ended it: one span, of the request that
-        started it or, claimed by a sweep, a trace of its own."""
-        with signals.work("publish") as span:
-            await self._driven(project_id, span)
-
-    async def _driven(self, project_id: str, span: Span) -> None:
-
-        async def renew() -> None:
-            if not await self._store.renew_publish(project_id, self.owner, self._lease_seconds):
-                raise LostLease(f"the publish lease on project {project_id} is no longer {self.owner}'s")
-
-        async def heartbeat() -> None:
-            while True:
-                await asyncio.sleep(self._heartbeat_seconds)
-                try:
-                    await renew()
-                except LostLease:
-                    logger.info("the publish lease on project %s lapsed; the run's next write is fenced out", project_id)
-                    return
-                except Exception:
-                    logger.warning("the publish lease on project %s could not be renewed this beat", project_id, exc_info=True)
-
-        beating = asyncio.get_running_loop().create_task(heartbeat())
-        try:
-            with counted(PUBLISHES, span, LostLease) as ending:
-                outcome = await self.run(project_id, renew=renew, owner=self.owner)
-                if outcome is None:
-                    ending.end = RunEnd.REFUSED
-            if outcome is not None:
-                logger.info(
-                    "published project %s: table %s v%d (%d rows, %d shapes)%s",
-                    outcome.project_id,
-                    outcome.table_id,
-                    outcome.version,
-                    outcome.rows,
-                    outcome.shapes,
-                    " [converged]" if outcome.already_published else "",
-                )
-        except (LostLease, PublishFenced):
-            logger.info("the publish of project %s moved to another run", project_id)
-        except Exception:
-            # A saga that failed has already fired `publish_failed` with the reason, a resting state the publish door
-            # retries from, and this log is the operator-facing trace. A run that could not record its failure leaves the
-            # project `publishing`, and this log is then its only report: a sweep claims it once this lease is released.
-            logger.exception("publish saga failed for project %s", project_id)
-        finally:
-            beating.cancel()
-            await asyncio.gather(beating, return_exceptions=True)
-            try:
-                await self._store.release_publish(project_id, self.owner)
-            except Exception:
-                # The lease then lapses at its expiry instead; whatever ended the run above stays what is reported.
-                logger.warning("could not release the publish lease on project %s; it lapses at its expiry", project_id, exc_info=True)
-
-    async def run(self, project_id: str, *, renew: Callable[[], Awaitable[None]] | None = None, owner: str | None = None) -> PublishOutcome | None:
-        """Run the saga for one project.
-
-        Reads the pinned target namespace and the person the publish is for off the project — the door authorized THAT
-        namespace, so this never guesses one.
-        """
-        project = await self._store.get_project(project_id)
-        if project is None:
-            logger.warning("a publish of project %s was started, and the project does not exist", project_id)
-            return None
-        settings = get_annotator_settings()
-        namespace = project.pending_target_namespace or settings.publish_target(project.tenant)
-        subject = project.pending_publish_by or "system"
-
-        publisher = self._publisher_for(subject)
-        if publisher is None:
-            # No transport is a CONFIGURATION failure, and it surfaces as one: `publish_failed` with a reason the UI can
-            # show, rather than a project left `publishing` against a catalog that was never named. A failure to record
-            # it is the driver's to report, as any other failure of a run is.
-            await self._store.fire_project(
-                project_id,
-                event="publish_failed",
-                actor=subject,
-                error=settings.nowhere_to_publish or "This publish was given nothing to write through.",
-                fence=PublishFence(publish_id=project.pending_publish_id, owner=owner),
-            )
-            return None
-        return await run_publish(
-            store=self._store,
-            project_id=project_id,
-            publisher=publisher,
-            namespace=namespace,
-            subject=subject,
-            batch_bytes=settings.publish_batch_bytes,
-            key_trusted_seconds=settings.key_trusted_seconds,
-            renew=renew,
-            owner=owner,
-        )
-
-    def _catalog_publisher(self, subject: str) -> Publisher | None:
-        """The publisher over the catalog's REST door, as the annotator's own pod (its projected token read per call; one
-        that cannot be read fails the call it was for, which surfaces as `publish_failed` with the reason)."""
-        lakehouse = get_annotator_settings().sources.lakehouse
-        if lakehouse is None or lakehouse.uri is None:
-            return None
-        return CatalogPublisher(
-            lakehouse.uri,
-            source=lakehouse.name,
-            delimiter=lakehouse.delimiter,
-            token=self._own.read if self._own is not None else None,
-            originator=subject,
-            session=get_annotator_settings().memory.own_session(),
-        )

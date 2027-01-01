@@ -38,9 +38,9 @@ from annotator.api.v1.endpoints.sampling import router as sampling_router
 from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.main import app as served_app
 from annotator.model_endpoint.stand_in import create_stand_in
-from annotator.projects.lakehouse import PublishRunner
 from annotator.projects.models import AnnotationProject, ItemSource, MediaRef, Task, TaskState
 from annotator.projects.ontology import LabelClass, LabelOntology
+from annotator.projects.runner import Runner
 from annotator.state.store import AnnotatorStore
 from tests.media_catalog import write_table
 from tests.model_item import DATASET, DOC, EMBEDDER, PICTURE, SOURCE, UNIT, Build, StandIn
@@ -54,7 +54,7 @@ from workbench.ns_errors import install_problem_handlers
 #: which test first reaches for it decides nothing about any test: not its speed, and not the lines it is seen to run.
 SERVED_APP = served_app
 
-#: How long a test app waits, as it closes, for the publish runs its doors started: a ceiling for a run that hangs, far
+#: How long a test app waits, as it closes, for the runs its doors started: a ceiling for a run that hangs, far
 #: past what one takes on a loaded host.
 RUNS_END_WITHIN = 30.0
 
@@ -90,21 +90,21 @@ def state_settings(state_database: StateDatabase, monkeypatch: pytest.MonkeyPatc
 
 @pytest.fixture
 def state_app(state_settings: AnnotatorSettings) -> Callable[..., FastAPI]:
-    """Build a test app of the given routers whose lifespan opens the state store and the publish runner."""
+    """Build a test app of the given routers whose lifespan opens the state store and the runner."""
 
     def build(*routers: APIRouter) -> FastAPI:
         @asynccontextmanager
         async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             store = await AnnotatorStore.open(state_settings)
-            # No re-drive started: a test's publish runs only when its door starts it.
-            runner = PublishRunner(
+            # No sweep started: a test's publish or export runs only when its door starts it.
+            runner = Runner(
                 store,
                 None,
-                lease_seconds=state_settings.publish_lease_seconds,
-                redrive_seconds=state_settings.publish_redrive_seconds,
-                concurrency=state_settings.publish_concurrency,
+                lease_seconds=state_settings.run_lease_seconds,
+                redrive_seconds=state_settings.run_redrive_seconds,
+                concurrency=state_settings.run_concurrency,
             )
-            app.state.store, app.state.publish_runner = store, runner
+            app.state.store, app.state.runner = store, runner
             try:
                 yield
             finally:
@@ -117,7 +117,7 @@ def state_app(state_settings: AnnotatorSettings) -> Callable[..., FastAPI]:
                     stuck = sorted(runner.driving)
                 await runner.close()
                 await store.close()
-                assert not stuck, f"the publish runs of {stuck} had not ended {RUNS_END_WITHIN:.0f} s after the test did"
+                assert not stuck, f"the runs of {stuck} had not ended {RUNS_END_WITHIN:.0f} s after the test did"
 
         app = FastAPI(lifespan=lifespan)
         app.state.resources = AppState(settings=state_settings)

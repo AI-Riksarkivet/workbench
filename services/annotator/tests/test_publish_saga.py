@@ -36,14 +36,16 @@ from annotator.core.config import AnnotatorSettings, get_annotator_settings
 from annotator.projects import lakehouse as lakehouse_module
 from annotator.projects import saga
 from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
-from annotator.projects.lakehouse import CatalogPublisher, PublishRunner
-from annotator.projects.models import AnnotationProject, ProjectState, PublishFence, PublishRecord, Shape, Task, TaskState
-from annotator.projects.publish import PublishRefusal, build_plan, row_bytes
+from annotator.projects.lakehouse import CatalogPublisher
+from annotator.projects.models import AnnotationProject, Draft, ProjectState, PublishFence, PublishRecord, Shape, Task, TaskState
+from annotator.projects.publish import Planner, PublishRefusal, row_bytes
 from annotator.projects.run_ends import RunEnd
+from annotator.projects.runner import Runner
 from annotator.projects.saga import PublishRun, VersionProvenance, run_id_of, run_publish, table_id_for
 from annotator.state.store import AnnotatorStore
 from tests.identity import ServiceAccountIssuer
 from tests.postgres import StateDatabase
+from tests.published import planned
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from tests.telemetry_sinks import MemorySinks
 from workbench.exceptions import ServiceUnavailableError, ValidationError
@@ -224,25 +226,25 @@ async def test_the_saga_narrates_its_steps_in_order_so_a_publish_is_not_just_a_s
 
     await _run(store, project_id, _Publisher())
 
-    assert steps[:3] == ["reading tasks", "building plan", "preparing namespace annotations$acme"]
-    assert steps[3].startswith("writing batch 1 of 1 to annotations$acme$vasa_")
-    assert steps[4:] == ["recording publish", "reading the lineage back"]
+    assert steps[:2] == ["reading the items", "preparing namespace annotations$acme"]
+    assert steps[2].startswith("writing batch 1 of 1 to annotations$acme$vasa_")
+    assert steps[3:] == ["recording publish", "reading the lineage back"]
 
 
 @pytest.mark.asyncio
 async def test_the_saga_builds_its_plan_off_the_loop(store: AnnotatorStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A plan is every task's shapes, up to 10,000 each: built on the event loop it would freeze every request and the
+    """A plan reads every task's shapes, up to 10,000 each: built on the event loop it would freeze every request and the
     probes. The build here goes on only once a coroutine on the loop releases it, so it is released only off the loop."""
     project_id = await _publishing(store, ONE_ACCEPTED)
     released: list[bool] = []
     gate = threading.Event()
-    build = saga.build_plan
+    take = Planner.take
 
-    def _slow_build(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - stands in for the real build, whatever it returns
+    def _slow_take(self: Planner, task: Task, draft: Draft | None) -> None:
         released.append(gate.wait(timeout=5))
-        return build(*args, **kwargs)
+        take(self, task, draft)
 
-    monkeypatch.setattr(saga, "build_plan", _slow_build)
+    monkeypatch.setattr(Planner, "take", _slow_take)
 
     async def _release() -> None:
         await asyncio.sleep(0.05)
@@ -341,7 +343,7 @@ async def test_a_failure_records_the_reason_and_leaves_a_retryable_state(store: 
     table = table_id_for(project, project.pending_publish_id or "", TARGET)
     assert (project.state, project.publish_error) == (
         ProjectState.PUBLISH_FAILED,
-        f"catalog unreachable (nothing was written to {table} yet; publishing again writes the rest, and abandoning the publish starts a new table)",
+        "Something went wrong in the workbench. If it happens again, tell whoever runs it. Publish again to go on from where it stopped.",
     )
     assert project.publish_progress == f"writing batch 1 of 1 to {table}", "the failed step must stay named"
 
@@ -428,7 +430,7 @@ async def test_a_missing_token_stops_rather_than_minting_one(store: AnnotatorSto
     await store.create_project(project)
     publisher = _Publisher()
 
-    with pytest.raises(PublishRefusal, match="no publish token"):
+    with pytest.raises(PublishRefusal, match="lost its own record"):
         await _run(store, project.project_id, publisher)
 
     assert publisher.creates == 0
@@ -439,26 +441,35 @@ async def test_a_missing_token_stops_rather_than_minting_one(store: AnnotatorSto
 @pytest.mark.parametrize(
     ("run_rule", "sources", "unreadable", "refusal"),
     [
-        pytest.param(True, [(PAGES, 24), (None, None)], set(), "annotations$acme requires every write to name the tables", id="uncaptured-under-the-run-rule"),
+        pytest.param(
+            True,
+            [(PAGES, 24), (None, None)],
+            set(),
+            "1 of the places this project's items came from names none: send those items again.",
+            id="uncaptured-under-the-run-rule",
+        ),
         pytest.param(False, [(PAGES, 24), (None, None)], set(), None, id="uncaptured-with-no-run-rule"),
         pytest.param(
             True,
             [(PAGES, 24), (SURVEY, 3)],
             set(),
-            "annotations$acme requires every write to name the tables it was made from, and 1 of this project's item sources is a table"
-            " outside the lakehouse, which no lakehouse write can name: the deployment's publish target (ANNOTATOR_PUBLISH_WAREHOUSE) must not"
-            " require a run for such a project",
+            "The lakehouse asks every write for the tables it was made from. 1 of the tables this project's items came from is outside the lakehouse, "
+            "where no write can name them. Whoever runs the workbench must publish such a project to a place that does not ask.",
             id="outside-the-lakehouse-under-the-run-rule",
         ),
         pytest.param(False, [(PAGES, 24), (SURVEY, 3)], set(), None, id="outside-the-lakehouse-with-no-run-rule"),
         pytest.param(
-            False, [(f"lake~acme$media$t{i}", 1) for i in range(65)], set(), "one publish names at most 64 inputs", id="more-inputs-than-one-run-names"
+            False,
+            [(f"lake~acme$media$t{i}", 1) for i in range(65)],
+            set(),
+            "one publish names at most 64. Split the items across projects.",
+            id="more-inputs-than-one-run-names",
         ),
         pytest.param(
             False,
             [(PAGES, 24)],
             {PAGES},
-            "the workbench may not read lake~acme$media$pages, which this project's items were read from",
+            "The workbench may not read lake~acme$media$pages, which this project's items came from",
             id="an-input-the-workbench-may-not-read",
         ),
     ],
@@ -486,6 +497,7 @@ async def test_a_publish_the_catalog_could_not_take_fails_before_it_writes(
     assert project.state is (ProjectState.PUBLISHED if refusal is None else ProjectState.PUBLISH_FAILED)
     if refusal is not None:
         assert project.publish_error is not None and refusal in project.publish_error
+        assert project.publish_error.endswith(" Then publish again.")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -517,8 +529,8 @@ class _HeldPublisher(_Publisher):
         return await super().write_batch(table_id, body, create=create, key=key, run=run, renew=renew)
 
 
-def _runner(store: AnnotatorStore, publisher: _Publisher, *, lease_seconds: int = 300, concurrency: int = 2, heartbeat: float | None = None) -> PublishRunner:
-    return PublishRunner(
+def _runner(store: AnnotatorStore, publisher: _Publisher, *, lease_seconds: int = 300, concurrency: int = 2, heartbeat: float | None = None) -> Runner:
+    return Runner(
         store,
         None,
         lease_seconds=lease_seconds,
@@ -546,7 +558,7 @@ async def test_a_publish_whose_run_stopped_is_finished_by_another_runner_and_the
     stalled, finisher = _HeldPublisher(), _Publisher()
     # The stalled run stands for a process that stopped renewing: its heartbeat never beats within the test.
     first, second = _runner(store, stalled, lease_seconds=1, heartbeat=3600), _runner(store, finisher)
-    run = first.spawn(project_id)
+    run = first.spawn_publish(project_id)
     await stalled.entered.wait()
 
     held_while_live = await second.sweep()
@@ -654,10 +666,10 @@ async def test_a_re_drive_whose_sweep_failed_sweeps_again_and_finishes_the_publi
     conninfo = f"host={state_settings.state_host} port={state_settings.state_port} user={state_settings.state_user} dbname={state_settings.state_database}"
     # Room for a second run, so a tick that lands while the publish is driven sweeps as every other tick does; and a
     # second between ticks, so the runner is closed while its re-drive waits for the next one, not in the middle of it.
-    runner = PublishRunner(store, None, lease_seconds=300, redrive_seconds=1, concurrency=2, publisher_for=lambda _subject: _Publisher())
+    runner = Runner(store, None, lease_seconds=300, redrive_seconds=1, concurrency=2, publisher_for=lambda _subject: _Publisher())
 
     async def reported() -> bool:
-        return any("the publish re-drive could not sweep" in record.getMessage() for record in caplog.records)
+        return any("the sweep for publishes and exports did not finish" in record.getMessage() for record in caplog.records)
 
     async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as operator:
         await operator.execute("ALTER TABLE projects RENAME TO projects_away")
@@ -677,13 +689,13 @@ async def test_a_publish_retried_before_the_failed_run_let_go_of_its_lease_gets_
     """A failed run's `publish_failed` ends its lease with the state, so the retry the person fires next is claimable at
     once, even though the failed run has not yet released it; that release, arriving late, leaves the retry's lease."""
     project_id = await _publishing(store, ONE_ACCEPTED)
-    assert await store.claim_publish("old-run", 300, project_id=project_id) == [project_id]
+    assert await store.claim_publishes("old-run", 300, project_id=project_id) == {project_id: 1}
     await store.fire_project(project_id, event="publish_failed", actor="henry", error="catalog unreachable")
     await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
     publisher = _HeldPublisher()
     runner = _runner(store, publisher)
 
-    run = runner.spawn(project_id)
+    run = runner.spawn_publish(project_id)
     await publisher.entered.wait()
     await store.release_publish(project_id, "old-run")
     publisher.answer.set()
@@ -813,8 +825,8 @@ async def test_a_write_the_catalog_refuses_is_sent_once_and_fails_the_publish_wi
     assert [(w.door, w.applied) for w in lakehouse.writes if w.object_id == table] == [("table/create", True), ("table/insert", False)]
     assert (failed.state, failed.publish_error) == (
         ProjectState.PUBLISH_FAILED,
-        f"catalog rejected the request: Invalid input: table/insert of {table} refused: the write names no run ({table} stands at version 1, holding 1 of 4 "
-        "batches; publishing again writes the rest, and abandoning the publish starts a new table)",
+        f"The lakehouse refused it, saying: “catalog rejected the request: Invalid input: table/insert of {table} refused: the write names no run”. "
+        "Publish again to go on from where it stopped.",
     )
 
 
@@ -831,9 +843,8 @@ async def test_a_publish_cut_short_says_what_stands_and_the_next_run_writes_only
     out = await _publish_over_http(store, project_id, lakehouse)
 
     table = table_id_for(failed, failed.pending_publish_id or "", TARGET)
-    assert failed.publish_error is not None and failed.publish_error.endswith(
-        f"({table} stands at version 2, holding 2 of 4 batches; publishing again writes the rest, and abandoning the publish starts a new table)"
-    )
+    assert failed.publish_error == "The lakehouse did not answer. Publish again to go on from where it stopped."
+    assert failed.pending_writes is not None and len(failed.pending_writes.written) == 2
     assert (out.batches_written, len(lakehouse.applied("table/insert")), lakehouse.table(table).count_rows()) == (2, 3, 4)
 
 
@@ -852,8 +863,9 @@ async def _two_rows_a_batch(store: AnnotatorStore, project_id: str) -> int:
     """A byte budget that cuts this project's plan two rows to a batch: its rows are alike, each costing about the same."""
     project = await _state(store, project_id)
     assert project.pending_publish_id is not None and project.pending_publish_at is not None
-    plan = build_plan(project, await store.publish_material(project_id), publish_id=project.pending_publish_id, published_at=project.pending_publish_at)
-    return 2 * max(row_bytes(row) for row in plan.rows)
+    items = [item.read() for item in await store.publish_part(project_id, "", inclusive=True, budget=1 << 20)]
+    rows = planned(project, items, publish_id=project.pending_publish_id, published_at=project.pending_publish_at).rows
+    return 2 * max(row_bytes(row) for row in rows)
 
 
 @pytest.mark.asyncio
@@ -972,10 +984,9 @@ async def test_a_write_that_did_not_land_and_is_never_answered_fails_saying_the_
 
     failed = await _state(store, project_id)
     error = failed.publish_error or ""
-    assert (failed.state, error.startswith(f"the lakehouse did not take {write}: ")) == (ProjectState.PUBLISH_FAILED, True), error
-    assert "is held by an attempt that has not finished" in error
-    assert "If it says the same then, abandon this publish on the Publish screen" in error
-    assert "publishing again writes the rest" not in error and "partial table" not in error
+    assert (failed.state, error.startswith(f"The lakehouse did not take {write}. Publish again in a while")) == (ProjectState.PUBLISH_FAILED, True), error
+    assert error.endswith("If it says the same then, abandon this publish and publish again: what it wrote stays, named on the project.")
+    assert "go on from where it stopped" not in error
     assert "asked again" not in (failed.publish_progress or ""), "the failed step reads as one that still waits"
     assert 900 < lakehouse.clock_offset < 3600
 
@@ -1020,21 +1031,21 @@ async def test_a_run_that_lost_its_lease_and_then_fails_never_fails_the_retry_an
     def publisher(subject: str) -> CatalogPublisher:
         return CatalogPublisher(lakehouse.url, source="lake", session=lance.Session(), originator=subject, token=_annotator_pod(lakehouse).read)
 
-    def runner(lease: int, heartbeat: float | None = None) -> PublishRunner:
-        return PublishRunner(store, None, lease_seconds=lease, redrive_seconds=30, concurrency=1, publisher_for=publisher, heartbeat_seconds=heartbeat)
+    def runner(lease: int, heartbeat: float | None = None) -> Runner:
+        return Runner(store, None, lease_seconds=lease, redrive_seconds=30, concurrency=1, publisher_for=publisher, heartbeat_seconds=heartbeat)
 
     a, b, c = runner(1, heartbeat=3600), runner(30), runner(30)
     lakehouse.key_lease_s = 1.0
     lakehouse.held_refusals = {"table/insert": (1, 6.0)}
     lakehouse.refuse_after = 3
-    stalled = a.spawn(project_id)
+    stalled = a.spawn_publish(project_id)
     await _until(lambda: _sent(lakehouse, "table/create"), "run A never wrote its first batch")
     await _until(lambda: b.sweep(), "run B never claimed the lapsed publish")
     await _until(lambda: _failed(store, project_id), "run B did not end", seconds=20)
     lakehouse.refuse_after = None
     lakehouse.slow_answers = {"table/insert": (1, 8.0)}
     await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
-    driving = c.spawn(project_id)
+    driving = c.spawn_publish(project_id)
     assert stalled is not None and driving is not None and not stalled.done(), "run A woke before the arrangement was in place"
 
     await stalled
@@ -1080,7 +1091,7 @@ async def test_a_sweep_never_claims_a_publish_its_own_process_still_has_a_run_of
     project_id = await _publishing(store, ONE_ACCEPTED)
     publisher = _HeldPublisher()
     runner = _runner(store, publisher)
-    old = runner.spawn(project_id)
+    old = runner.spawn_publish(project_id)
     await publisher.entered.wait()
     await store.fire_project(project_id, event="publish_failed", actor="henry", error="the catalog went away")
     await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
@@ -1175,7 +1186,7 @@ class _PublishSaga(RuleBasedStateMachine):
         lakehouse.lose_answers, lakehouse.refuse_after = {}, None
         self.gates = (_Gate(), _Gate())
         self.replicas = tuple(
-            PublishRunner(
+            Runner(
                 store,
                 None,
                 lease_seconds=300,
@@ -1217,7 +1228,7 @@ class _PublishSaga(RuleBasedStateMachine):
             if sweep:
                 await runner.sweep()
             else:
-                runner.spawn(self.project_id)
+                runner.spawn_publish(self.project_id)
         await self._settle(replica)
 
     def _table(self, publish_id: str) -> str:

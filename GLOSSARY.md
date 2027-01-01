@@ -478,7 +478,7 @@ lakehouse, written as the workbench's own client into `annotations$<organisation
 deployment's publish warehouse, ADR 0038), a new table each time, in keyed batches; a Lance table on S3 and export files are wanted too. Its columns are
 `docs/PUBLISHED-LABELS.md`. A dataset's page shows an item's published labels in the Player, and the datasets page
 lists the tables publishes wrote under "Published labels", apart from the datasets.
-_Lives in_: `annotator.projects.lakehouse.PublishRunner`; the Publish tab; ADR 0013.
+_Lives in_: `annotator.projects.runner.Runner`; the Publish tab; ADR 0013.
 _Avoid_: export (one of the targets), sync, promote
 
 ### Look

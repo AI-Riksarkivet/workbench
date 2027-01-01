@@ -19,10 +19,10 @@ from fastapi.testclient import TestClient
 from annotator.api.security import current_subject
 from annotator.model_endpoint import stand_in
 from annotator.projects.models import Shape
-from annotator.projects.publish import build_plan
 from annotator.state.store import AnnotatorStore
 from tests.annotator_state import stored_work
 from tests.model_item import UNIT, WORK, Build, issue
+from tests.published import planned
 
 
 SOURCE = f"model:{stand_in.DETECTOR}"
@@ -274,7 +274,7 @@ def test_a_reopened_item_is_peoples_work_and_publishes_as_a_persons_acceptance(c
     assert portal is not None
     project, held, draft = portal.call(store.get_project, "p1"), portal.call(store.get_task, "t1"), portal.call(store.get_draft, "t1")
     assert project is not None and held is not None and held.reviewed_at is not None
-    (row,) = build_plan(project, [(held, draft)], publish_id="pub", published_at=held.reviewed_at).rows
+    (row,) = planned(project, [(held, draft)], publish_id="pub", published_at=held.reviewed_at).rows
     assert (row["accepted_by"], row["accepted_kind"], row["auto_threshold"]) == ("anon", "person", None)
     assert _outcome(client)["checks_waiting"] == 0
 

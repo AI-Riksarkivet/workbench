@@ -32,8 +32,9 @@ from lakehouse_doors import CATALOG, Identity, Tenant, ok
 from pydantic import BaseModel
 
 from annotator.projects.lakehouse import CatalogPublisher
-from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, encode_batch
+from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA
 from annotator.projects.saga import PublishRun
+from tests.published import body_of
 
 
 pytestmark = [
@@ -121,10 +122,10 @@ def test_a_create_whose_answer_was_lost_is_answered_from_the_lakehouses_record_a
 
     with proxy.serving() as url:
         publisher = CatalogPublisher(url, source="lake", session=lance.Session(), token=lambda: workbench.bearer)
-        version = asyncio.run(publisher.write_batch(table_id, encode_batch(rows, {}), create=True, key=str(uuid.uuid4()), run=run))
+        version = asyncio.run(publisher.write_batch(table_id, body_of(rows, {}), create=True, key=str(uuid.uuid4()), run=run))
 
     first = proxy.creates[0]
-    another = httpx.post(f"{CATALOG}{first.path}", content=encode_batch(rows[:1], {}), headers=first.headers, timeout=120)
+    another = httpx.post(f"{CATALOG}{first.path}", content=body_of(rows[:1], {}), headers=first.headers, timeout=120)
 
     dataset = lance.dataset(namespace_client=workbench.namespace(), table_id=table_id.split("$"))
     provenance = ok(workbench.http.get(f"{CATALOG}/management/v1/table/{table_id}/provenance", params={"version": version}))

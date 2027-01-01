@@ -6,10 +6,9 @@ derives from it, and so does each write's ``Idempotency-Key`` (:func:`write_key`
 
 | step | run twice |
 | --- | --- |
-| read the project and its tasks | pure read |
-| build the plan and cut its batches | pure; a replay is byte-identical (`build_plan` sorts everything derived, `batch_bounds` reads the rows alone) |
+| read every item once, a part at a time, and record the plan (`annotator.projects.parts.plan_items`) | recorded once: a later run goes by the plan recorded and reads none of it over |
 | create the namespace | `ExistOk`, under its key; one that already exists is success |
-| write batch k (the first a create, each later one an insert) | under its key with the same bytes: the catalog answers a resend with the first answer and commits nothing; a batch whose answer was recorded is not sent again |
+| read batch k's items and write it (the first a create, each later one an insert) | under its key with the same bytes: the catalog answers a resend with the first answer and commits nothing; a batch whose answer was recorded is not sent again |
 | record the publish | set once; the second call answers the first record |
 | read the lineage back | a read; kept on the record |
 | fire `publish_succeeded` | already `published` ⇒ `IllegalTransition`, swallowed as converged |
@@ -26,8 +25,11 @@ The same table holds for two runs at once, which a lease that lapsed under a slo
 under its one key, the record is set once, and the later `publish_succeeded` converges. A run that finds its lease gone
 before a step stops with nothing recorded (`LostLease`).
 
-The tasks are read from the store in one statement while the project is `publishing`, a state in which no task
-transition is taken (`annotator.state.store`), so the plan is built from the rows the `publish` transition judged.
+The items are read while the project is `publishing`, a state in which no task transition is taken
+(`annotator.state.store`), so every part of both reads is of the rows the `publish` transition judged. One reopened after
+the publish failed takes the plan with it: made anew where nothing was sent, and where something was, the publish goes
+no further (`PublishWrites.outdated`). A run holds a part of the items and one batch, whatever the project's size
+(`annotator.projects.parts`).
 
 The transport is injected (`Publisher`), so every path here runs against a real store with no catalog.
 """
@@ -36,13 +38,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import itertools
 import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -53,20 +54,16 @@ from annotator.projects.models import (
     PublishBatch,
     PublishFence,
     PublishFenced,
+    PublishInputs,
     PublishLineage,
     PublishRecord,
     PublishWrites,
 )
-from annotator.projects.publish import (
-    PublishPlan,
-    PublishRefusal,
-    batch_bounds,
-    build_plan,
-    encode_batch,
-    publish_inputs,
-    table_metadata,
-)
-from workbench.lancekit.catalog import KeyInFlightError
+from annotator.projects.parts import PART_BYTES, batch_table, let_go, plan_items
+from annotator.projects.publish import PublishRefusal, encode_batch, publish_inputs, table_metadata
+from annotator.state.store import PoolBusy, StatementCancelled
+from workbench.exceptions import DomainError, ForbiddenError, ServiceUnavailableError
+from workbench.lancekit.catalog import CommitOutcomeUnknownError, KeyInFlightError
 from workbench.naming import CATALOG_DELIMITER
 
 
@@ -213,21 +210,21 @@ def write_key(publish_id: str, step: str) -> str:
 
 
 def _run_rule_refusal(namespace: str, uncaptured: int, outside: int) -> str:
-    """Why a namespace under the run rule refuses this publish, naming only the causes that hold and the remedy each has:
+    """Why a namespace under the run rule refuses this publish, saying only the causes that hold and the remedy each has:
     an item source with no captured version is sent again; a table outside the lakehouse can never be named, so only a
     target that declares no run rule takes it."""
-    causes = []
+    logger.warning("%s declares the run rule, and %d of the project's sources name no table, %d lie outside the lakehouse", namespace, uncaptured, outside)
+    other = "Whoever runs the workbench must publish such a project to a place that does not ask."
+    said = ["The lakehouse asks every write for the tables it was made from."]
     if uncaptured:
-        causes.append(f"{uncaptured} of this project's item sources recorded no version of a catalog table (send those items again from their dataset)")
+        said.append(f"{uncaptured} of the places this project's items came from {'names' if uncaptured == 1 else 'name'} none: send those items again.")
     if outside:
-        verb = "is a table" if outside == 1 else "are tables"
-        causes.append(f"{outside} of this project's item sources {verb} outside the lakehouse, which no lakehouse write can name")
-    if not causes:
-        causes.append("none of this project's items named a table")
-    return (
-        f"{namespace} requires every write to name the tables it was made from, and {'; '.join(causes)}: "
-        "the deployment's publish target (ANNOTATOR_PUBLISH_WAREHOUSE) must not require a run for such a project"
-    )
+        said.append(
+            f"{outside} of the tables this project's items came from {'is' if outside == 1 else 'are'} outside the lakehouse, where no write can name them. {other}"
+        )
+    if not uncaptured and not outside:
+        said.append(f"None of this project's items names one. {other}")
+    return " ".join(said)
 
 
 class CannotGoOn(PublishRefusal):
@@ -250,6 +247,7 @@ async def run_publish(
     key_trusted_seconds: float,
     renew: Callable[[], Awaitable[None]] | None = None,
     owner: str | None = None,
+    part_bytes: int = PART_BYTES,
 ) -> PublishOutcome:
     """Run the saga to completion, or fire `publish_failed` saying what stands and re-raise.
 
@@ -257,7 +255,8 @@ async def run_publish(
     same `pending_publish_id`. ``renew`` extends the run's lease before each step and raises `LostLease` when it holds
     none any more, which ends the run with nothing recorded. ``batch_bytes`` is the byte budget a publish's batches are cut
     to when it first runs (`ANNOTATOR_PUBLISH_BATCH_BYTES`); ``key_trusted_seconds`` how long after a batch was first sent
-    its key still answers a resend (`AnnotatorSettings.key_trusted_seconds`).
+    its key still answers a resend (`AnnotatorSettings.key_trusted_seconds`); ``part_bytes`` how much of the project's items it
+    reads at once.
 
     Every write the run makes to the project is fenced (``owner``, the lease it claimed under, and the publish it
     started on; `AnnotatorStore` compares both in the statement that writes): once the project moved on or another run
@@ -321,28 +320,39 @@ async def run_publish(
         # `publish_failed` is its only exit and a resting state from which it can be published again.
         if not publish_id or published_at is None:
             # The `publish` transition mints both. Guessing a token here would defeat the idempotency argument.
-            raise PublishRefusal(f"project {project.project_id} is publishing but carries no publish token or instant — refusing to mint one here")
+            logger.error("project %s is publishing and carries no publish token or instant", project.project_id)
+            raise CannotGoOn(f"This publish lost its own record. {ABANDON}")
 
-        await step("reading tasks")
-        material = await store.publish_material(project_id)
-
-        await step("building plan")
-        # Every task's shapes, up to 10,000 each: built in a thread, so the loop keeps serving while it runs.
-        plan = await asyncio.to_thread(build_plan, project, material, publish_id=publish_id, published_at=published_at)
         table_id = table_id_for(project, publish_id, namespace)
-        # Cut off the loop too: measured 2026-11-30, 2.3 s for a million rows (50,000 items of 20 shapes; build_plan 5.3 s).
-        bounds = await asyncio.to_thread(batch_bounds, plan.rows, batch_bytes)
-        planned = [PublishBatch(index=i, start=start, end=end) for i, (start, end) in enumerate(bounds)]
-        if renew is not None:
-            await renew()
-        writes = await store.plan_publish(project_id, fence, PublishWrites(table_id=table_id, batches=len(planned), rows=len(plan.rows), planned=planned))
-        _require_the_plan_it_started(writes, plan, table_id)
-        run = await _judged_run(plan, publisher, namespace, publish_id)
+        writes = project.pending_writes
+        if writes is None:
+            await step("reading the items")
+
+            async def took(items: int) -> None:
+                await step(f"reading the items: {items:,} read")
+
+            plan = await plan_items(store, project, publish_id=publish_id, published_at=published_at, batch_bytes=batch_bytes, part_bytes=part_bytes, took=took)
+            if renew is not None:
+                await renew()
+            writes = await store.plan_publish(
+                project_id,
+                fence,
+                PublishWrites(
+                    table_id=table_id,
+                    batches=len(plan.batches),
+                    rows=plan.row_count,
+                    shapes=plan.shape_count,
+                    planned=plan.batches,
+                    metadata=tuple(table_metadata(project, plan).items()),
+                    inputs=publish_inputs(plan, publisher.lakehouse),
+                ),
+            )
+        _require_it_goes_on(writes, table_id)
+        run = await _judged_run(writes.inputs, publisher, namespace, publish_id)
 
         async with write_step(f"preparing namespace {namespace}") as waiting:
             await publisher.create_namespace(namespace, key=write_key(publish_id, f"namespace:{namespace}"), renew=renew, waiting=waiting)
 
-        metadata = table_metadata(project, plan, batches=writes.batches)
         versions = {batch.index: batch.version for batch in writes.written}
         written = 0
         for batch in writes.planned:
@@ -352,12 +362,14 @@ async def run_publish(
                 versions[batch.index] = await _write(
                     store,
                     publisher,
-                    plan,
+                    project,
                     writes,
                     batch,
                     fence=fence,
-                    metadata=metadata,
+                    publish_id=publish_id,
+                    published_at=published_at,
                     run=run,
+                    part_bytes=part_bytes,
                     key_trusted_seconds=key_trusted_seconds,
                     renew=renew,
                     waiting=waiting,
@@ -376,7 +388,7 @@ async def run_publish(
                 publish_id=publish_id,
                 published_at=published_at,
                 published_by=subject,
-                rows=len(plan.rows),
+                rows=writes.rows,
                 versions=[v for v in ordered if v is not None],
                 inputs=sorted({table for table, _version in run.inputs}),
             ),
@@ -389,8 +401,8 @@ async def run_publish(
             publish_id=publish_id,
             table_id=record.table_id,
             version=record.version,
-            rows=len(plan.rows),
-            shapes=plan.shape_count,
+            rows=writes.rows,
+            shapes=writes.shapes,
             batches_written=written,
         )
     except (LostLease, PublishFenced):
@@ -403,7 +415,7 @@ async def run_publish(
         # replace the original exception, or the operator is shown the second-order error and the cause is never logged.
         logger.exception("publish saga failed for project %s (token %s)", project.project_id, publish_id)
         try:
-            await _converge(store, project_id, fence, "publish_failed", subject, error=await _failure(store, project_id, exc))
+            await fail_publish(store, project_id, fence, subject, failure_words(exc))
         except PublishFenced:
             logger.info("the failed run of project %s no longer drives its publish; its failure is not recorded", project.project_id)
         except Exception:
@@ -411,48 +423,61 @@ async def run_publish(
         raise
 
 
-async def _judged_run(plan: PublishPlan, publisher: Publisher, namespace: str, publish_id: str) -> PublishRun:
+async def _judged_run(inputs: PublishInputs, publisher: Publisher, namespace: str, publish_id: str) -> PublishRun:
     """The run every write names, refused before anything is written when the catalog could not take it (§7.2): every
     captured lakehouse (table, version) is an input and none is fabricated; more than one run may name, an input the
     workbench may not read, or, under the run rule, any item that captured none, refuses the publish."""
-    inputs = publish_inputs(plan, publisher.lakehouse)
     if len(inputs.tables) > MAX_INPUTS:
         raise PublishRefusal(
-            f"the project's items came from {len(inputs.tables)} table versions, and one publish names at most {MAX_INPUTS} inputs: split the items across projects"
+            f"This project's items came from {len(inputs.tables)} versions of tables, and one publish names at most {MAX_INPUTS}. Split the items across projects."
         )
     if (inputs.uncaptured or inputs.outside or not inputs.tables) and await publisher.requires_run(namespace):
         raise PublishRefusal(_run_rule_refusal(namespace, inputs.uncaptured, inputs.outside))
     if unreadable := await publisher.unreadable(sorted({table for table, _version in inputs.tables})):
         raise PublishRefusal(
-            f"the lakehouse refuses a write that names a table its writer may not read, and the workbench may not read {', '.join(unreadable)}, "
-            "which this project's items were read from: grant the workbench's service identity reader on them, then publish again"
+            f"The workbench may not read {', '.join(unreadable)}, which this project's items came from, and the lakehouse takes no labels that name "
+            "a table their writer may not read. Ask whoever runs the lakehouse to let the workbench read it."
         )
     return PublishRun(run_id=run_id_of(publish_id), inputs=inputs.tables)
 
 
 #: The way out of a publish that cannot be resumed, which a refusal names.
-ABANDON = "abandon this publish on the Publish screen (what it wrote stays, named on the project) and publish again"
+ABANDON: Final = "Abandon this publish and publish again. What it wrote stays, named on the project."
+#: The way on from any other failure.
+PUBLISH_AGAIN: Final = "Publish again to go on from where it stopped."
+#: Where what is left to write is not what was planned.
+ITEMS_CHANGED: Final = "The project's items are not as they were when this publish read them."
+#: What no reason was written for. What it was is in the log, for whoever runs the workbench.
+UNEXPECTED: Final = "Something went wrong in the workbench. If it happens again, tell whoever runs it."
 
 
-def _require_the_plan_it_started(writes: PublishWrites, plan: PublishPlan, table_id: str) -> None:
-    """Refuse a resumed publish whose rows are not the ones its batches were planned over.
+def _cannot_go_on(reason: str, writes: PublishWrites, found: str) -> CannotGoOn:
+    """``reason`` for the person, with the way out; what was ``found`` for the log."""
+    logger.warning("the publish into %s cannot go on: %s", writes.table_id, found)
+    return CannotGoOn(f"{reason} {ABANDON}")
+
+
+def _require_it_goes_on(writes: PublishWrites, table_id: str) -> None:
+    """Refuse to go on with a publish whose plan is not what it would write now.
 
     Raises:
-        CannotGoOn: The planned batches do not cover the plan's rows, or name another table.
+        CannotGoOn: An item was reopened since part of it was written, or its batches were planned into another table.
     """
-    covered = [(batch.start, batch.end) for batch in writes.planned]
-    contiguous = bool(covered) and covered[0][0] == 0 and all(a[1] == b[0] for a, b in itertools.pairwise(covered))
-    if writes.table_id != table_id or writes.rows != len(plan.rows) or not contiguous or covered[-1][1] != len(plan.rows):
-        raise CannotGoOn(
-            f"this publish was planned as {writes.rows} rows into {writes.table_id}, and its project now builds {len(plan.rows)} into {table_id}: {ABANDON}"
-        )
+    if writes.outdated:
+        raise _cannot_go_on("An item was reopened after part of this publish was written, so the rest no longer fits it.", writes, "it is outdated")
+    if writes.table_id != table_id:
+        raise _cannot_go_on("The workbench publishes to another place now than when this publish started.", writes, f"it would write {table_id} now")
 
 
 def not_taken(what: str, exc: Exception) -> CannotGoOn:
     """The failure of a write the lakehouse still answered with an earlier request's key after every wait, and that did
     not land. The one answer stands for a request it still settles, which a later publish goes on from, and for one whose
-    outcome it can never tell, which only a new publish gets past; its own words say which."""
-    return CannotGoOn(f"the lakehouse did not take {what}: {exc}. Publish again in a while, in case it only needed longer. If it says the same then, {ABANDON}")
+    outcome it can never tell, which only a new publish gets past; its own words, in the log, say which."""
+    logger.warning("the lakehouse did not take %s: %s", what, exc)
+    return CannotGoOn(
+        f"The lakehouse did not take {what}. Publish again in a while, in case it only needs longer. If it says the same then, abandon this publish and publish again: "
+        "what it wrote stays, named on the project."
+    )
 
 
 async def _landed(publisher: Publisher, writes: PublishWrites, batch: PublishBatch) -> int | None:
@@ -473,9 +498,10 @@ async def _landed(publisher: Publisher, writes: PublishWrites, batch: PublishBat
         )
         return stands[0]
     if held != batch.start:
-        raise CannotGoOn(
-            f"whether batch {batch.index + 1} was written cannot be told by its key, and {writes.table_id} holds {held} rows, "
-            f"neither the {batch.start} before it nor the {batch.end} after it: {ABANDON}"
+        raise _cannot_go_on(
+            "It cannot be told whether the last part this publish sent was written.",
+            writes,
+            f"the table holds {held} rows, neither the {batch.start} before batch {batch.index + 1} nor the {batch.end} after it",
         )
     return None
 
@@ -483,19 +509,21 @@ async def _landed(publisher: Publisher, writes: PublishWrites, batch: PublishBat
 async def _write(
     store: AnnotatorStore,
     publisher: Publisher,
-    plan: PublishPlan,
+    project: AnnotationProject,
     writes: PublishWrites,
     batch: PublishBatch,
     *,
     fence: PublishFence,
-    metadata: dict[str, str],
+    publish_id: str,
+    published_at: datetime,
     run: PublishRun,
+    part_bytes: int,
     key_trusted_seconds: float,
     renew: Callable[[], Awaitable[None]] | None,
     waiting: Callable[[], Awaitable[None]],
 ) -> int:
-    """Write one planned batch: recorded with its body's digest before it is sent, sent under its key, its version
-    recorded. Where the key cannot tell whether the batch landed, the table is read, and holds either the rows before the
+    """Write one planned batch: its items read, and no others; recorded with its body's digest before it is sent, sent
+    under its key, its version recorded. Where the key cannot tell whether the batch landed, the table is read, and holds either the rows before the
     batch or the rows after it: before a batch first sent longer ago than its key is trusted is resent, and once the
     lakehouse has answered through every wait that an earlier request under the key has not finished.
 
@@ -504,40 +532,60 @@ async def _write(
         CannotGoOn: It encodes to other bytes than were first sent under its key, the table holds neither count of rows
             the batch would leave it at, or the lakehouse did not take it after every wait.
     """
-    body = await asyncio.to_thread(encode_batch, plan.rows[batch.start : batch.end], metadata)
+    table = await batch_table(store, project, batch, publish_id=publish_id, published_at=published_at, metadata=dict(writes.metadata), part_bytes=part_bytes)
+    if table is None:
+        raise _cannot_go_on(ITEMS_CHANGED, writes, f"the project no longer holds the {batch.rows} rows batch {batch.index + 1} was planned of")
+    body = await asyncio.to_thread(encode_batch, table)
+    del table
     if len(body) > CATALOG_BODY_CAP:
-        raise PublishRefusal(f"batch {batch.index + 1} holds a row too large for one write ({len(body)} bytes; the catalog takes at most {CATALOG_BODY_CAP})")
-    digest = hashlib.sha256(body).hexdigest()
-    first, age = await store.intend_batch(plan.project_id, fence, batch.index, digest)
-    if first.digest != digest:
-        raise CannotGoOn(
-            f"batch {batch.index + 1} of {writes.batches} encodes to other bytes than were first sent under its key, which the catalog refuses: {ABANDON}"
+        raise PublishRefusal(
+            f"One label is too large to write: {len(body) / 2**20:,.0f} MiB, and the lakehouse takes at most {CATALOG_BODY_CAP // 2**20}. Make it smaller."
         )
+    digest = (await asyncio.to_thread(hashlib.sha256, body)).hexdigest()
+    first, age = await store.intend_batch(project.project_id, fence, batch.index, digest)
+    if first.digest != digest:
+        raise _cannot_go_on(ITEMS_CHANGED, writes, f"batch {batch.index + 1} encodes to other bytes than were first sent under its key")
     version = await _landed(publisher, writes, batch) if age > key_trusted_seconds else None
     if version is None:
-        key = write_key(plan.publish_id, f"batch:{batch.index}")
+        key = write_key(publish_id, f"batch:{batch.index}")
         try:
             version = await publisher.write_batch(writes.table_id, body, create=batch.index == 0, key=key, run=run, renew=renew, waiting=waiting)
         except KeyInFlightError as exc:
             version = await _landed(publisher, writes, batch)
             if version is None:
                 raise not_taken(f"batch {batch.index + 1} of {writes.batches}", exc) from exc
-    await store.record_batch(plan.project_id, fence, batch.index, version)
+    del body
+    await store.record_batch(project.project_id, fence, batch.index, version)
+    await asyncio.to_thread(let_go)
     return version
 
 
-async def _failure(store: AnnotatorStore, project_id: str, exc: Exception) -> str:
-    """The failure as a person reads it: its cause, and what stands in the lakehouse."""
-    try:
-        project = await store.get_project(project_id)
-    except Exception:
-        logger.debug("could not read what the failed publish wrote", exc_info=True)
-        return str(exc)
-    if project is None or project.pending_writes is None:
-        return str(exc)
+async def fail_publish(store: AnnotatorStore, project_id: str, fence: PublishFence, subject: str, reason: str) -> None:
+    """End the publish as failed, saying why and what to do next. What it wrote is on the project, batch by batch.
+
+    Raises:
+        PublishFenced: The run's fence does not hold.
+    """
+    await _converge(store, project_id, fence, "publish_failed", subject, error=reason)
+
+
+def failure_words(exc: Exception) -> str:
+    """What a person reads of ``exc``, which ended a publish: why, then what to do. What else it says is in the log."""
     if isinstance(exc, CannotGoOn):
-        return f"{exc} ({project.pending_writes.standing()})"
-    return f"{exc} ({project.pending_writes.standing()}; publishing again writes the rest, and abandoning the publish starts a new table)"
+        return str(exc)
+    if isinstance(exc, PublishRefusal):
+        return f"{exc} Then publish again."
+    if isinstance(exc, PoolBusy | StatementCancelled):
+        why = "The workbench's own database was too busy for a step of this publish."
+    elif isinstance(exc, ForbiddenError):
+        why = "The lakehouse does not let the workbench write there. Ask whoever runs the lakehouse to allow it."
+    elif isinstance(exc, ServiceUnavailableError | CommitOutcomeUnknownError):
+        why = "The lakehouse did not answer."
+    elif isinstance(exc, DomainError):
+        why = f"The lakehouse refused it, saying: “{exc.detail}”."
+    else:
+        why = UNEXPECTED
+    return f"{why} {PUBLISH_AGAIN}"
 
 
 async def _read_lineage(

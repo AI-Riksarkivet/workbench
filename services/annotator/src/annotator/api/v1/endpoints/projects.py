@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from annotator.api.dependencies import StoreDep
 from annotator.api.security import AuthorizerDep, CheckerDep, CurrentSubject, lacking, require_view, unseen_project
 from annotator.api.v1.endpoints.exports import export_reach
-from annotator.api.v1.responses import LegalEvent, ProjectDetail, ProjectListing
+from annotator.api.v1.responses import EXPORTS_SHOWN, ExportRecord, LegalEvent, ProjectDetail, ProjectListing
 from annotator.audit_actions import AnnotatorAuditAction
 from annotator.core.config import get_annotator_settings
 from annotator.people import RECORDS_PERSON
@@ -226,12 +226,14 @@ async def get_project(project_id: ProjectId, checker: CheckerDep, subject: Curre
     if project is None:
         raise NotFoundError(f"annotation project {project_id} does not exist")
     held = await asyncio.gather(*(checker(user=subject, relation=relation, obj=f"project:{project_id}") for relation in READER_PERMISSIONS))
+    exports = await store.exports_of(project_id, last=EXPORTS_SHOWN)
     return ProjectDetail(
         project=project,
         legal_events=[LegalEvent.model_validate(e) for e in legal_project_events(project.state)],
         permissions=sorted(relation for relation, allowed in zip(READER_PERMISSIONS, held, strict=True) if allowed),
-        people=await store.names_of(project.principals),
+        people=await store.names_of(project.principals | {who for export in exports for who in (export.started_by, export.resumed_by) if who is not None}),
         exports=export_reach(get_annotator_settings()),
+        recent_exports=[ExportRecord.of(export) for export in exports],
         nowhere_to_publish=get_annotator_settings().nowhere_to_publish,
     )
 

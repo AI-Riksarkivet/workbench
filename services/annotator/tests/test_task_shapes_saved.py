@@ -28,11 +28,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from annotator.api.security import current_subject
-from annotator.projects.publish import build_plan
 from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_JSON_DEPTH, MAX_MASK
 from tests.annotator_state import stored_work
 from tests.model_item import issue
+from tests.published import planned
 
 
 UNIT = f"/api/annotations/{'a' * 16}/0/19"
@@ -196,7 +196,8 @@ def test_a_models_box_a_person_makes_a_polygon_is_their_change_of_it_and_is_publ
 
     project = portal.call(store.get_project, "p1")
     assert project is not None
-    (row,) = build_plan(project, portal.call(store.publish_material, "p1"), publish_id="pub", published_at=datetime.now(UTC)).rows
+    items = [item.read() for item in portal.call(lambda: store.publish_part("p1", "", inclusive=True, budget=1 << 20))]
+    (row,) = planned(project, items, publish_id="pub", published_at=datetime.now(UTC)).rows
 
     (shape,) = stored_work(work_client, "t1")["shapes"]
     assert (shape["shape_type"], shape["edited"]) == ("polygon", True)

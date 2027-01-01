@@ -28,11 +28,11 @@ from lance_namespace import CreateNamespaceRequest
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.models import Shape
 from annotator.projects.ontology import LabelClass
-from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, encode_batch
+from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA
 from annotator.projects.saga import PublishRun
 from tests.identity import LAKEHOUSE_AUDIENCE, READER_SUBJECT, Provider
 from tests.loopback import free_port
-from tests.published import labelled, project, publish
+from tests.published import body_of, labelled, project, publish
 from tests.stand_in_lakehouse import StandInLakehouse, stand_in_lakehouse
 from workbench.lancekit.catalog import connect_catalog
 
@@ -49,7 +49,7 @@ def lakehouse(tmp_path: Path) -> Iterator[StandInLakehouse]:
         catalog.create_namespace(CreateNamespaceRequest(id=["annotations"]))
         catalog.create_namespace(CreateNamespaceRequest(id=["annotations", "acme"]))
         rows = [dict.fromkeys(PUBLISHED_LABELS_SCHEMA.names) | {"task_id": f"t{i}", "label": "ship", "item_keys": [f"k{i}"]} for i in range(2)]
-        body = encode_batch(rows, {"annotation.row_count": "2"})
+        body = body_of(rows, {"annotation.row_count": "2"})
         run = PublishRun(run_id="0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a07")
         asyncio.run(
             CatalogPublisher(running.url, source="lake", session=lance.Session()).write_batch(

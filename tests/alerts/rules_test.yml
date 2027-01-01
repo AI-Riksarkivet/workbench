@@ -108,9 +108,9 @@ tests:
         values: "0+9x60"
       - series: 'workbench_polls_total{service_name="viewer",poll="issuer_keys",outcome="failed"}'
         values: "0+1x60"
-      - series: 'workbench_polls_total{service_name="viewer",poll="publish_sweep",outcome="answered"}'
+      - series: 'workbench_polls_total{service_name="viewer",poll="run_sweep",outcome="answered"}'
         values: "0x60"
-      - series: 'workbench_polls_total{service_name="viewer",poll="publish_sweep",outcome="failed"}'
+      - series: 'workbench_polls_total{service_name="viewer",poll="run_sweep",outcome="failed"}'
         values: "0x60"
       # Quiet: one login that could not be read, and the read after it that could.
       - series: 'workbench_polls_total{service_name="annotator",poll="database_login",outcome="answered"}'

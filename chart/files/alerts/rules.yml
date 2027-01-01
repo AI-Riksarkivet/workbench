@@ -99,7 +99,7 @@ groups:
           description: >-
             {{ $value | humanizePercentage }} of what {{ $labels.service_name }} asked for {{ $labels.poll }} in 10 minutes
             failed. `issuer_keys` is the sign-in provider (nobody is let in 5 minutes after its last answer),
-            `authorization_store` OpenFGA, `database_login` the secret store, `publish_sweep` the annotator's database and
+            `authorization_store` OpenFGA, `database_login` the secret store, `run_sweep` the annotator's database and
             `model_server` the embedding or the reranking server (asked only while somebody has the app open). The service's log says how each failed.
 
       - alert: WorkbenchPublishFailed

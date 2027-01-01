@@ -1042,7 +1042,9 @@ test('a failed publish says what stands, and a retry publishes and reads its lin
 	const who = await as(context, 'Manager');
 	await page.goto('/projects/minutes?tab=items');
 	await openScreen(page, 'Publish');
-	await expect(page.getByText(/^the catalog is unavailable/)).toBeVisible();
+	await expect(
+		page.getByText('The lakehouse did not answer. Publish again to go on from where it stopped.'),
+	).toBeVisible();
 	await expect(page.getByText('at: writing batch 3 of 4')).toBeVisible();
 	await expect(page.getByTestId('publish-written')).toHaveText(
 		'2 of 4 batches written to annotations$acme$minutes_0a1b2c3d4e5f (version 2). A retry never writes those again.',
@@ -1066,7 +1068,9 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await as(context, 'Manager');
 	await page.goto('/projects/ledgers?tab=items');
 	await openScreen(page, 'Publish');
-	await expect(page.getByText(/encodes to other bytes than were first sent/)).toBeVisible();
+	await expect(
+		page.getByText(/^The project's items are not as they were when this publish read them\./),
+	).toBeVisible();
 	// The abandon is offered once, on the Publish screen beside what it does, never as a bare button in the header.
 	await expect(page.getByRole('button', { name: 'Abandon this publish' })).toHaveCount(1);
 	await expect(page.getByRole('button', { name: 'Abandon publish', exact: true })).toHaveCount(0);
@@ -1079,7 +1083,7 @@ test('a publish that cannot be resumed is abandoned, its partial table named on 
 	await expect(page.getByRole('button', { name: 'Publish…' })).toBeVisible();
 });
 
-test('a manager picks a granted location for an export target, and an export says what it wrote where; with an item unsettled, or no store, the panel says why and offers no export @journey-export', async ({
+test('a manager picks a granted location for an export target, and an export says how far it is and what it wrote where, or why it failed; with an item unsettled, or no store, the panel says why and offers no export @journey-export', async ({
 	page,
 	context,
 }) => {
@@ -1101,11 +1105,86 @@ test('a manager picks a granted location for an export target, and an export say
 	await expect(exports.getByTestId('export-target')).toContainText(
 		/Hugging Face dataset\s+s3:\/\/workbench-exports\/minutes\s/,
 	);
-	await exports.getByTestId('export-to-target').click();
-	await expect(exports.getByTestId('export-result')).toHaveText(
-		'Exported 1 row written to s3://workbench-exports/minutes/minutes_5e6f7a8b9c0d',
+	// The export's record as the annotator keeps it while its run writes, which the open page reads by itself.
+	let stands: Record<string, unknown> = {};
+	await page.route(/\/api\/annotator\/projects\/minutes$/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		body.recent_exports = body.recent_exports.map((made: object) => ({ ...made, ...stands }));
+		await route.fulfill({ response: answer, json: body });
+	});
+	const made = exports.getByTestId('export-record');
+	const start = exports.getByTestId('export-to-target');
+	const resume = made.getByRole('button', { name: 'Resume' });
+	const started: string[] = [];
+	page.on('request', (sent) => {
+		if (/\/export-targets\/[^/]+\/exports$/.test(sent.url())) started.push(sent.url());
+	});
+	// Two presses make one export, and the keyboard goes on from its record.
+	await start.press('Enter');
+	await expect(made).toBeFocused();
+	await expect(made).toContainText(
+		/^Exporting\s+s3:\/\/workbench-exports\/minutes\/minutes_1e6f7a8b9c0d\s+by Manager, .+\s+Reading the items: 0 of 1,200\s*$/,
 	);
-	await expect(exports.getByTestId('export-record').getByTitle(who.sub)).toHaveText('Manager');
+	const taken =
+		'An export to this place is being written now. Wait until it ends, then export again.';
+	await expect(start).toHaveAttribute('aria-disabled', 'true');
+	await expect(start).toHaveAccessibleDescription(taken);
+	await start.focus();
+	await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(taken);
+	await start.press('Enter');
+	await start.dblclick({ force: true });
+	expect(started).toHaveLength(1);
+	// Another act in the panel leaves it refused.
+	await exports.getByTestId('export-target-prefix').fill('elsewhere');
+	await exports.getByTestId('add-export-target').click();
+	await expect(exports.getByTestId('export-target')).toHaveCount(2);
+	await expect(start.first()).toHaveAttribute('aria-disabled', 'true');
+	await exports.getByRole('button', { name: /^Remove target .*elsewhere$/ }).click();
+	await expect(exports.getByTestId('export-target')).toHaveCount(1);
+	await expect(start).toHaveAttribute('aria-disabled', 'true');
+	await expect(made.getByTitle(who.sub)).toHaveText('Manager');
+	stands = { items_read: 700 };
+	await expect(made.getByTestId('export-progress')).toHaveText('Reading the items: 700 of 1,200');
+	const { height } = (await made.boundingBox())!;
+	stands = { batches: 3, batches_written: 2 };
+	await expect(made.getByTestId('export-progress')).toHaveText('2 of 3 batches written');
+	await expect(resume).toHaveCount(0);
+
+	stands = {
+		...stands,
+		state: 'failed',
+		error: 'The object store did not answer. Resume goes on from where it stopped.',
+	};
+	await expect(made).toContainText(/^Export failed\s/);
+	await expect(made).toContainText('The object store did not answer.');
+	expect((await made.boundingBox())!.height, 'the record keeps its height').toBe(height);
+	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
+	await resume.focus();
+	stands = {};
+	const sent = page.waitForResponse(/\/exports\/[^/]+\/resume$/);
+	await resume.press('Enter');
+	expect((await sent).status()).toBe(202);
+	await expect(made).toContainText(/^Exporting\s/);
+	await expect(made).toBeFocused();
+	await expect(made).toContainText('resumed by Manager');
+
+	const reopened =
+		'An item was reopened, so this export cannot go on. Export again once every item is accepted or skipped.';
+	stands = { state: 'failed', error: reopened, resumable: false };
+	await expect(made).toContainText(reopened);
+	expect((await made.boundingBox())!.height, 'the record keeps its height').toBe(height);
+	await expect(resume).toHaveCount(0);
+
+	stands = {};
+	await page.reload();
+	await openScreen(page, 'Publish');
+	await expect(made).toContainText(/^Exporting\s/);
+	stands = { state: 'written', rows: 1, batches: 1, batches_written: 1 };
+	await expect(made).toContainText(/^Exported\s+s3:/);
+	await expect(made.getByTestId('export-progress')).toHaveText('1 row');
+	await expect(exports.getByRole('status')).toHaveText('Exported');
+	await page.unrouteAll({ behavior: 'wait' });
 
 	await page.route(/\/api\/annotator\/projects\/minutes\/tasks\?/, async (route) => {
 		const answer = await route.fetch();
@@ -1116,10 +1195,10 @@ test('a manager picks a granted location for an export target, and an export say
 	});
 	await page.reload();
 	await openScreen(page, 'Publish');
-	await expect(exports.getByTestId('export-unsettled')).toHaveText(
+	await expect(exports.getByTestId('export-refused')).toHaveText(
 		'Every item must be accepted or skipped before the project is exported.',
 	);
-	await expect(exports.getByTestId('export-to-target')).toBeDisabled();
+	await expect(start).toHaveAttribute('aria-disabled', 'true');
 
 	await page.route(/\/api\/annotator\/projects\/minutes$/, async (route) => {
 		const answer = await route.fetch();
@@ -1133,7 +1212,75 @@ test('a manager picks a granted location for an export target, and an export say
 		'Exports are not set up here: the workbench was given nowhere to write files.',
 	);
 	await expect(exports.getByTestId('add-export-target')).toHaveCount(0);
-	await expect(exports.getByTestId('export-unsettled')).toHaveCount(0);
+	await expect(exports.getByTestId('export-refused')).toHaveCount(0);
+});
+
+test('an export another manager starts shows on an open Publish screen by itself, and a viewer is told who may export and resume', async ({
+	page,
+	context,
+	browser,
+}) => {
+	const host = await as(context, 'Manager');
+	const theirs = await browser.newContext();
+	const viewer = await as(theirs, 'Viewer');
+	await join(page, viewer, host);
+	const watching = await theirs.newPage();
+	await page.goto('/projects/minutes?tab=publish');
+	const exports = page.getByTestId('exports-panel');
+	await exports.getByTestId('add-export-target').click();
+	await expect(exports.getByTestId('export-target')).toBeVisible();
+
+	// The screen polls only while something is being written: nothing is, so only the live change can bring the record.
+	let failed = false;
+	await watching.route(/\/api\/annotator\/projects\/minutes$/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		if (failed)
+			body.recent_exports = body.recent_exports.map((made: object) => ({
+				...made,
+				state: 'failed',
+				error: 'The object store did not answer. Resume goes on from where it stopped.',
+			}));
+		await route.fulfill({ response: answer, json: body });
+	});
+	await watching.goto('/projects/minutes?tab=publish');
+	const shown = watching.getByTestId('exports-panel');
+	const start = shown.getByTestId('export-to-target');
+	await expect(start).toHaveAccessibleDescription('Only a manager of the project exports it.');
+	await expect(shown.getByTestId('export-refused')).toHaveText(
+		'Only a manager of the project exports it.',
+	);
+	await expect(shown.getByTestId('export-record')).toHaveCount(0);
+
+	await exports.getByTestId('export-to-target').click();
+
+	await expect(shown.getByTestId('export-record')).toContainText('Reading the items');
+	failed = true;
+	await expect(shown.getByRole('button', { name: 'Resume' })).toHaveAccessibleDescription(
+		'Only a manager of the project exports it.',
+	);
+	await theirs.close();
+});
+
+test('a closed project with no items says so where it would be published and exported', async ({
+	page,
+	context,
+}) => {
+	await as(context, 'Manager');
+	await page.route(/\/api\/annotator\/projects\/charters\/tasks\?/, async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json();
+		await route.fulfill({
+			response: answer,
+			json: { ...body, counts: {}, total: 0, terminal: 0, may_publish: false, details: [] },
+		});
+	});
+	await page.goto('/projects/charters?tab=publish');
+	await expect(page.getByTestId('export-refused')).toHaveText(
+		'The project has no items to export.',
+	);
+	await expect(page.getByText('The project has no items to publish.')).toBeVisible();
+	await expect(page.getByText(/Every item must be/)).toHaveCount(0);
 });
 
 test('a lease that has lapsed reads as expired, never as held', async ({ page, context }) => {

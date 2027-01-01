@@ -1582,6 +1582,54 @@ the store the runs lie within a sixth of it, on the disk within a half.
 
 Not measured: more than one reader at once, a publish larger than a million labels, and a real object store.
 
+## A publish and an export of any size (#91)
+
+What publishing and exporting a project cost the annotator that writes it, and a person who saves meanwhile.
+
+    make publish-readings                                      # PUBLISH_LABELS=50000,1000000 PUBLISH_EACH=20
+
+`scripts/readings/publish_readings.py` makes a project of accepted boxes, 20 an item, runs one annotator in a control group
+with a pod's limits (1 CPU, 2,048 MiB), and has it publish to a stand-in lakehouse, export to the pinned RustFS, and do both at
+once, while one person saves an item of another project about eight times a second. It reads the group's anonymous memory ten
+times a second, and each save's wait in a process of its own.
+
+Read 2027-01-01 on the shared development machine, **each case once**, so a figure's spread is not known. Before is `e3ed2153`,
+which read a whole project into memory and exported inside the request, at a one-minute load from 1.2 to 2.8; after is
+`c43ea480`, at 3.1 to 5.0. The JSON is `docs/perf-baselines/2027-01-01-publish/`. Memory is MiB before the run and at the most;
+waits are ms.
+
+| Labels | Run | Before: ended | memory | longest save | After: ended | memory | save, half within | longest |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 50,000 | publish | 1.8 s | 147 to 539 | 1,037 | 2.7 s | 144 to 196 | 19 | 88 |
+| 50,000 | export | 1.9 s | 147 to 524 | 1,195 | 2.8 s | 144 to 186 | 21 | 110 |
+| 50,000 | both | 3.9 s | 147 to 887 | 2,847 | 5.5 s | 144 to 206 | 21 | 119 |
+| 1,000,000 | publish | killed after 5.8 s | 148 to 2,019 | killed | 50.6 s | 144 to 216 | 22 | 157 |
+| 1,000,000 | export | killed after 6.1 s | 147 to 2,019 | killed | 49.5 s | 144 to 237 | 25 | 186 |
+| 1,000,000 | both | killed after 3.9 s | 147 to 2,032 | killed | 76.7 s | 144 to 257 | 99 | 308 |
+| 200,000 in items of 10,000 | publish | not read | | | 12.4 s | 144 to 251 | 111 | 232 |
+| 200,000 in items of 10,000 | export | not read | | | 11.6 s | 144 to 261 | 109 | 270 |
+| 200,000 in items of 10,000 | both | not read | | | 18.4 s | 144 to 340 | 224 | 461 |
+
+With nothing running, half the saves took 15 to 18 ms and the longest 54.
+
+- **A run holds a bounded part of its project**: a part of the items (4 MiB as stored, or one item where it is larger), one
+  batch as Arrow, and its bytes as they are sent. Twenty times the labels took a publish from 52 to 72 MiB and an export from 42
+  to 93, where before each grew until it was killed. One run held 117 at the most, on items of 10,000 boxes, which are 5.6 MiB
+  each as stored, of the 8 an item may be.
+- **The largest items** were read apart, as one run's two readings of one item in a process of its own, six times each
+  (`after/largest-items.txt`): one polygon of 8.0 MiB took 100 to 164 MiB more, 10,000 boxes with 10,000 links 71, and one text of
+  7.6 MiB 26. The polygon's 164 is a moment while its two million numbers are parsed, which a reading every 2 ms does not always
+  meet. Each run is given 176 MiB of the pod's budget (`annotator.core.config.RUN_BYTES`), and its Lance session 16 more.
+- **No save waited 500 ms.** The pod has one CPU, which a run keeps busy in a thread, so a save beside one shares it. The longest
+  was 461 ms, beside a publish and an export of items of 10,000 labels at once.
+- **What a part freed is given back after each part**, since the allocators keep it otherwise, in each thread that parsed one.
+- **A part is found by its first item**, and then joined to the drafts: joined first, the query reads every draft before the part.
+- **A run takes longer than before on a small project** (2.7 s, not 1.8, for 50,000 labels), since it reads each item twice. The
+  machine was busier when the after was read, one sample each, so how much longer is not known.
+
+Not measured: a real lakehouse and a real object store, which answer slower and so leave the CPU freer, and more than one person
+saving.
+
 ## A page of long cells
 
 What a request holds, and how long it takes, where rows' cells are read a few at a time (`workbench.lancekit.cells`,

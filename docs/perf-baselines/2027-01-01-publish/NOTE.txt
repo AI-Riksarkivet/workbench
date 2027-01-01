@@ -5,3 +5,14 @@ LAYOUT
 
   before/    main at e3ed2153, every file as the script wrote it ("-dirty" in them is the script itself, not yet
              committed). The three cases of 1,000,000 labels ended killed at the pod's limit.
+  after/     c43ea480 on the same day and machine, by the same command: the change with what its reviews had fixed, before
+             its commits were folded into one, so main may not hold that name.
+  after/items-of-10000-labels/
+             the same of 20 items of 10,000 boxes each, 5.6 MiB an item as stored:
+             make publish-readings PUBLISH_LABELS=200000 PUBLISH_EACH=10000
+  after/largest-items.txt
+             one item near the 8 MiB it may be, read twice by the steps of a run (annotator.projects.parts, Planner,
+             BatchRows, encode_batch) with no database, each line a process of its own: its resident memory before, and the
+             most of a reading every 2 ms. Taken once, by a script that is not kept.
+
+Each case is one sample. The load of the machine is in each file: 1.2 to 2.8 before, 3.1 to 5.0 after.

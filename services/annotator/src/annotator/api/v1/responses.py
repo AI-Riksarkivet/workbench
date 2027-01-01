@@ -16,10 +16,13 @@ domain layer: they are shapes of the HTTP surface, not of the plane.
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Final
+
 from pydantic import BaseModel, Field
 
 from annotator.judgement import Judgement
-from annotator.projects.models import AnnotationProject, Draft, SamplingStrategy, Task
+from annotator.projects.models import AnnotationProject, Draft, ExportKind, ExportState, ProjectExport, SamplingStrategy, Task
 from annotator.sampling import ItemSampling
 from annotator.state.task_query import Contributor, ItemWork, Waiting
 
@@ -56,6 +59,40 @@ class ExportReach(BaseModel):
     grants: list[str] = Field(default_factory=list)
 
 
+#: How many of a project's exports its page shows.
+EXPORTS_SHOWN: Final = 5
+
+
+class ExportRecord(BaseModel):
+    """One export as the Publish screen shows it: what it writes and where, how far it came and how it ended, who started
+    it and who last had it go on. What only its run reads (each batch's digest, what its table says) is no part of it."""
+
+    export_id: str
+    kind: ExportKind
+    location: str
+    uri: str
+    state: ExportState
+    exported_at: datetime
+    started_by: str
+    resumed_by: str | None
+    items: int | None
+    items_read: int
+    #: How many batches it is written in, 0 until every item was read, and how many of them are.
+    batches: int
+    batches_written: int
+    rows: int | None
+    error: str | None
+    resumable: bool
+
+    @classmethod
+    def of(cls, export: ProjectExport) -> ExportRecord:
+        return cls(
+            **export.model_dump(include=cls.model_fields.keys() - {"batches", "batches_written"}),
+            batches=len(export.batches),
+            batches_written=export.batches_written,
+        )
+
+
 class ProjectDetail(BaseModel):
     """`GET /projects/{id}` — the project plus the edges a principal may fire out of its state."""
 
@@ -69,6 +106,8 @@ class ProjectDetail(BaseModel):
     #: answers them (`annotator.people`).
     people: dict[str, str] = Field(default_factory=dict)
     exports: ExportReach
+    #: The project's latest exports (:data:`EXPORTS_SHOWN`), oldest first.
+    recent_exports: list[ExportRecord] = Field(default_factory=list)
     #: Why this deployment has nowhere to publish to (`AnnotatorSettings.nowhere_to_publish`); None where it has.
     nowhere_to_publish: str | None
 

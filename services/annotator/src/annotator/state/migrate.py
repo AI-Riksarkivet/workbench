@@ -47,7 +47,7 @@ from psycopg import sql
 from pydantic import BaseModel, ConfigDict
 
 from annotator.core.config import MigrateSettings
-from annotator.projects.models import ProjectState, TaskState
+from annotator.projects.models import ExportState, ProjectState, TaskState
 from workbench.governed.secret_store import IssuedLogins, SecretStore, SecretStoreError, StoreLogin
 
 
@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 #: The revision of the annotator's schema this image applies and its pods require. Move it forward with every change
 #: to `schema.sql` or to what the script is rendered from (the state enums).
-REVISION: Final = 10
+REVISION: Final = 11
 
 #: The advisory lock a migration run takes first, so two runs at once apply the schema one after the other: any
 #: constant no other lock in this database uses.
@@ -134,11 +134,11 @@ class HeldRevision(BaseModel):
 def rendered() -> str:
     """`schema.sql` as this image applies it: its state checks filled from the enums the models use."""
 
-    def listed(values: type[ProjectState] | type[TaskState]) -> str:
+    def listed(values: type[ProjectState] | type[TaskState] | type[ExportState]) -> str:
         return ", ".join(f"'{value}'" for value in values)
 
     template = Template(resources.files("annotator.state").joinpath("schema.sql").read_text())
-    return template.substitute(project_states=listed(ProjectState), task_states=listed(TaskState))
+    return template.substitute(project_states=listed(ProjectState), task_states=listed(TaskState), export_states=listed(ExportState))
 
 
 def digest(script: str) -> str:

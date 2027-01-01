@@ -26,7 +26,27 @@ describe('ProjectDetailSchema', () => {
 			],
 			permissions: ['can_manage', 'can_publish'],
 			exports: { store: true, grants: ['s3://workbench-exports'] },
+			recent_exports: [
+				{
+					export_id: '1e6f',
+					kind: 'lance',
+					location: 's3://workbench-exports',
+					uri: 's3://workbench-exports/vasa_1e6f.lance',
+					state: 'writing',
+					exported_at: '2027-01-01T09:00:00Z',
+					started_by: 'dex~meg',
+					resumed_by: null,
+					items: 1200,
+					items_read: 700,
+					batches: 0,
+					batches_written: 0,
+					rows: null,
+					error: null,
+					resumable: true,
+				},
+			],
 		});
+		expect(detail.recent_exports[0]?.items_read).toBe(700);
 		expect(detail.project.state).toBe('frozen');
 		expect(detail.legal_events.map((e) => e.event)).toContain('publish');
 	});

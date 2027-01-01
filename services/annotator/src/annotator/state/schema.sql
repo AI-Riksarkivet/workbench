@@ -1,8 +1,8 @@
 -- The annotator's own state: its projects, the tasks sent into them, each task's draft. Applied once a release by the
 -- release's migration Job (`annotator.state.migrate`), as the migrator role that owns every object here, inside one
 -- transaction holding an advisory lock, so it is written to be re-run: the Job applies it over a database at any earlier
--- revision, and a pod applies nothing (it checks the revision `schema_revision` holds). `$project_states` and
--- `$task_states` are filled from the `ProjectState` and `TaskState` enums at apply time, so the checks below cannot drift
+-- revision, and a pod applies nothing (it checks the revision `schema_revision` holds). `$project_states`,
+-- `$task_states` and `$export_states` are filled from the enums of the models at apply time, so the checks below cannot drift
 -- from the models; a literal dollar sign is written `$$`.
 --
 -- Each row holds its Pydantic document whole (`document`), beside the few columns a query filters, sorts or locks on.
@@ -468,6 +468,69 @@ CREATE TABLE IF NOT EXISTS sampling_proposals (
     document    jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sampling_proposals_by_project ON sampling_proposals (project_id, created_at);
+
+-- A project's exports (`annotator.projects.models.ProjectExport`, ADR 0039), a row each and not a part of the project's
+-- document, so the run that writes one renews its hold on it and records each batch without locking the project. A run
+-- claims an export in one statement against the database clock, as it claims a publish, and `attempts` counts the claims
+-- since a batch was last written or a person last started it: one claimed a few times with nothing written between is
+-- ended as failed (`annotator.projects.runner`).
+CREATE TABLE IF NOT EXISTS exports (
+    export_id   text        PRIMARY KEY,
+    project_id  text        NOT NULL REFERENCES projects (project_id) ON DELETE CASCADE,
+    state       text        NOT NULL,
+    exported_at timestamptz NOT NULL,
+    attempts    integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    owner       text,
+    lease_until timestamptz,
+    document    jsonb       NOT NULL,
+    CHECK ((owner IS NULL) = (lease_until IS NULL)),
+    CHECK (owner IS NULL OR state = 'writing')
+);
+ALTER TABLE exports DROP CONSTRAINT IF EXISTS exports_state_known;
+ALTER TABLE exports ADD CONSTRAINT exports_state_known CHECK (state IN ($export_states));
+CREATE INDEX IF NOT EXISTS exports_of_project ON exports (project_id, exported_at);
+CREATE INDEX IF NOT EXISTS exports_to_write ON exports (lease_until) WHERE state = 'writing';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS publish_attempts integer NOT NULL DEFAULT 0;
+-- An earlier release held a project's exports in its document, and wrote each in the request that asked for it. Each
+-- becomes its row. One not written to its end was planned as that release planned, which no run goes on from: it is ended,
+-- and a new export takes its place.
+INSERT INTO exports (export_id, project_id, state, exported_at, document)
+    SELECT e ->> 'export_id', p.project_id, CASE WHEN e ->> 'state' = 'writing' THEN 'failed' ELSE e ->> 'state' END, (e ->> 'exported_at')::timestamptz,
+        (e - 'holder' - 'lease_until') || '{"resumable": false}' || CASE WHEN e ->> 'state' = 'writing' THEN jsonb_build_object(
+            'state', 'failed', 'finished_at', now(), 'error',
+            'The workbench was updated while this export was being written. Export again to start a new one.')
+            WHEN e ->> 'state' = 'failed' THEN jsonb_build_object('error', coalesce((e ->> 'error') || '. ', '') || 'Export again to start a new one.')
+            ELSE '{}' END
+    FROM projects p CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.document -> 'exports', '[]')) e
+    ON CONFLICT DO NOTHING;
+UPDATE projects SET document = document - 'exports' WHERE document ? 'exports';
+-- A publish an earlier release planned says neither where its batches start nor what its table says. With nothing sent,
+-- it is planned again and goes on under its own id; recorded as published, it has nothing left to write. With a batch
+-- sent, it is given up as a person would give it up: what it wrote stays, named on the project, which says so and is
+-- published again under a new id.
+UPDATE projects SET document = jsonb_set(document, '{pending_writes}', 'null')
+    WHERE document -> 'pending_writes' -> 'planned' IS NOT NULL AND NOT document -> 'pending_writes' ? 'metadata'
+        AND (NOT jsonb_path_exists(document, '$$.pending_writes.planned[*] ? (@.first_sent_at != null)') OR document -> 'published' ->> 'publish_id' IS NOT NULL);
+UPDATE projects SET state = 'publish_failed', publish_owner = NULL, publish_lease_until = NULL, document = document || jsonb_build_object(
+        'state', 'publish_failed',
+        'publish_error', 'The workbench was updated while this publish was partly written, so it was given up. What it wrote stays in '
+            || (document #>> '{pending_writes,table_id}') || '. Publish again to write a new table.',
+        'pending_writes', NULL, 'pending_publish_id', NULL, 'pending_publish_at', NULL, 'pending_target_namespace', NULL,
+        'publish_progress', NULL, 'publish_progress_at', NULL,
+        'abandoned_publishes', coalesce(document -> 'abandoned_publishes', '[]') || jsonb_build_object(
+            'publish_id', document -> 'pending_publish_id', 'table_id', document #> '{pending_writes,table_id}',
+            'version', (SELECT max((b ->> 'version')::bigint) FROM jsonb_array_elements(document #> '{pending_writes,planned}') b),
+            'batches_written', (SELECT count(b ->> 'version') FROM jsonb_array_elements(document #> '{pending_writes,planned}') b),
+            'batches', document #> '{pending_writes,batches}', 'abandoned_at', now(), 'abandoned_by', 'system'))
+    WHERE document -> 'pending_writes' -> 'planned' IS NOT NULL AND NOT document -> 'pending_writes' ? 'metadata';
+-- Beside this schema a pod of the earlier release would begin an export in the project's document, where no run finds it,
+-- or plan a publish without what a run goes on from. Either is refused; the empty list such a pod writes with every
+-- project says nothing, and goes at the next write of a pod of this release.
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_hold_no_exports;
+ALTER TABLE projects ADD CONSTRAINT projects_hold_no_exports CHECK (coalesce(document -> 'exports', '[]') = '[]');
+ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_plan_says_its_table;
+ALTER TABLE projects ADD CONSTRAINT projects_plan_says_its_table
+    CHECK (coalesce(document -> 'pending_writes', 'null') = 'null' OR document -> 'pending_writes' ? 'metadata');
 
 -- Each task's state as a reader sees it: a claim past its expiry is unassigned. `annotator.projects.machines.lapse_expired_claim`
 -- is the same rule on a document, and `annotator.state.task_query` the same rule over the listing's columns. The clock is

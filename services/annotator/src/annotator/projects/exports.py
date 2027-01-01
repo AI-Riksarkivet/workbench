@@ -6,17 +6,21 @@ Two kinds of target, each an ``s3://<bucket>[/<prefix>]`` the workbench was gran
 - ``huggingface``: a folder in the Hugging Face dataset layout, ``<location>/<slug>_<export id>/`` holding
   ``data/train.lance`` (the same table) and a dataset card ``README.md`` (:func:`dataset_card`).
 
-The rows are the lakehouse publish's (`annotator.projects.publish.build_plan`, `PUBLISHED_LABELS_SCHEMA`, the table's
+The rows are the lakehouse publish's (`annotator.projects.publish.item_rows`, `PUBLISHED_LABELS_SCHEMA`, the table's
 metadata), built under the export's own id and instant, which every row carries as its ``publish_id`` and
 ``published_at``. Nothing else differs: an export of a published project holds the publish's rows.
 
 **A resend after an unknown outcome is safe without a catalog.** A plain S3 table has no ``Idempotency-Key``; what judges
 a write instead is the table itself, which only this export writes (its name carries the export's id) and only one run at
-a time (the export's lease, `AnnotatorStore.change_export`). The batches are planned once and recorded, with the SHA-256
-of each batch's Arrow body (`publish.encode_batch`); before each batch the table's rows are read: as many as the batch's
-start, and it is written; as many as its end, it landed already (an answer lost after Lance committed) and is recorded
-unsent; any other count, or a batch that encodes otherwise than first recorded (the project changed), and the export
-stops, saying so, and a new export is the way on. The card is written after the table holds every row, so a folder with a
+a time (the export's lease, `AnnotatorStore.change_export`). The batches are planned once and recorded, with what the table says and the SHA-256
+of each batch's Arrow body (`publish.encode_batch`), and a later run goes by them, reading only the items of the batches
+that are left (`annotator.projects.parts`). Each batch is one commit, which names it, so a table with nothing lost and
+nothing written twice is at version n + 1 once batch n (counted from 0) is in it, by that batch's own commit. Before each
+batch the table is asked: made by the batch before, and it is written; made by this one, it landed already (an answer lost
+after Lance committed) and is recorded unsent; anything else, or a batch that encodes otherwise than first recorded (the
+project changed), and the export stops, saying so, and a new export is the way on. A count of rows would not do: a batch
+that landed twice holds as many as that batch and a next one of its size. An item reopened while an export is being written, or after it failed,
+ends it for good in the transaction that reopens the item (`annotator.state.store`). The card is written after the table holds every row, so a folder with a
 card is a whole export.
 """
 
@@ -28,8 +32,9 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
 import lance
@@ -45,17 +50,13 @@ from annotator.projects.models import (
     PublishBatch,
     split_location,
 )
-from annotator.projects.publish import (
-    PUBLISHED_LABELS_SCHEMA,
-    PublishPlan,
-    PublishRefusal,
-    batch_bounds,
-    build_plan,
-    encode_batch,
-    table_metadata,
-)
+from annotator.projects.parts import PART_BYTES, batch_table, let_go, plan_items
+from annotator.projects.publish import SKIPPED_COUNT_KEY, PublishRefusal, encode_batch, table_metadata
+from annotator.projects.saga import UNEXPECTED
+from annotator.projects.store_writes import written
 from annotator.state.store import ExportFenced, PoolBusy, StatementCancelled
-from workbench.exceptions import ConflictError, DomainError, ServiceUnavailableError
+from workbench.exceptions import ConflictError, DomainError
+from workbench.published_labels import ACCEPTED_COUNT_KEY
 
 
 if TYPE_CHECKING:
@@ -67,8 +68,25 @@ logger = logging.getLogger(__name__)
 #: Where a Hugging Face–layout export keeps its one split, and its card.
 HF_TABLE: Final = "data/train.lance"
 HF_CARD: Final = "README.md"
-#: The way on from an export that cannot be resumed.
-START_ANEW: Final = "start a new export"
+#: The refusal every export gives where the deployment names no store: a person's words; the setting is the
+#: operator's, named in the log line beside it.
+NO_STORE: Final = "This deployment has no object store to export to. Whoever runs the workbench can give it one."
+#: The way on from an export that failed, which ends every reason a person reads: the same one again, or a new one.
+RESUME: Final = "Resume goes on from where it stopped."
+START_ANEW: Final = "Export again to start a new one."
+#: The reasons an export gives for what it finds changed. The counts and where are in the log line beside each.
+ITEMS_CHANGED: Final = "The project's items are not as they were when this export read them."
+TABLE_CHANGED: Final = "What this export wrote was changed by something else."
+
+
+class CannotGoOn(ConflictError):
+    """An export whose table or items are not as it left them, so no later run goes on with it."""
+
+
+def _changed(reason: str, export: ProjectExport, found: str) -> CannotGoOn:
+    """``reason`` for the person, what was ``found`` for the log."""
+    logger.warning("export %s cannot go on: %s", export.export_id, found)
+    return CannotGoOn(reason)
 
 
 def require_granted(location: str, grants: list[str]) -> None:
@@ -86,9 +104,9 @@ def require_granted(location: str, grants: list[str]) -> None:
         if granted_bucket == bucket and segments[: len(granted)] == granted:
             return
     if not grants:
-        raise not_granted(location, "this deployment may export nowhere")
-    named = grants[0] if len(grants) == 1 else f"{', '.join(grants[:-1])} and {grants[-1]}"
-    raise not_granted(location, f"this deployment may export under {named} only")
+        raise not_granted(location, "Whoever runs the workbench can grant it a place to export to.")
+    named = grants[0] if len(grants) == 1 else f"{', '.join(grants[:-1])} or {grants[-1]}"
+    raise not_granted(location, f"Choose a place under {named}.")
 
 
 #: What of a project's slug an export's name keeps: lowercase letters and digits, every other run of characters one
@@ -113,7 +131,7 @@ def table_uri(export: ProjectExport) -> str:
     return export.uri if export.kind is ExportKind.LANCE else f"{export.uri}/{HF_TABLE}"
 
 
-def dataset_card(project: AnnotationProject, export: ProjectExport, plan: PublishPlan) -> str:
+def dataset_card(project: AnnotationProject, export: ProjectExport) -> str:
     """The dataset card of a Hugging Face–layout export: its one split, the label format its rows are, what its columns
     say, and how to load it.
 
@@ -123,6 +141,7 @@ def dataset_card(project: AnnotationProject, export: ProjectExport, plan: Publis
     and reads none as a table); a copy of the folder on disk loads by its path."""
     title = project.title or project.slug
     table = f"{export.uri}/{HF_TABLE}"
+    said = dict(export.metadata)
     return f"""---
 pretty_name: {_yaml_text(title)}
 tags:
@@ -137,8 +156,8 @@ configs:
 # {title}
 
 The labels accepted in the workbench project `{project.slug}` (`{project.project_id}`), exported as `{export.export_id}`
-at {export.exported_at.isoformat()} by `{export.started_by}`: {len(plan.rows)} rows. {plan.accepted_count} accepted items
-contribute their labels, {plan.skipped_count} skipped items one row each (`shape_type` `none`, `task_outcome` `skipped`).
+at {export.exported_at.isoformat()} by `{export.started_by}`: {export.rows} rows. {said[ACCEPTED_COUNT_KEY]} accepted items
+contribute their labels, {said[SKIPPED_COUNT_KEY]} skipped items one row each (`shape_type` `none`, `task_outcome` `skipped`).
 These are the rows the workbench publishes to a lakehouse, column for column,
 in label format version {LABEL_FORMAT_VERSION} (`{FORMAT_VERSION_KEY}` in the table's schema metadata).
 
@@ -182,7 +201,8 @@ def _yaml_text(text: str) -> str:
     return json.dumps(text)
 
 
-_UNTAKEN = "stopped before its end, the annotator's database not having taken a step of it"
+#: A step the annotator's database did not take: it was not done, and what the run wrote before it stands.
+_UNTAKEN: Final = "The workbench's own database was too busy for a step of this export."
 
 
 async def run_export(
@@ -193,148 +213,147 @@ async def run_export(
     session: ExportSession,
     owner: str,
     batch_bytes: int,
-    lease_seconds: int,
+    part_bytes: int = PART_BYTES,
 ) -> ProjectExport:
-    """Write one export held by ``owner`` to its end, and record how it ended: written, or failed with the reason.
+    """Write one export held by ``owner`` to its end, and record how it ended: written, or failed with the reason, which
+    is raised too.
 
     Raises:
+        ExportFenced: ``owner`` holds the export no more, or an item of its project was reopened; nothing is recorded.
+        PublishRefusal: The project's items cannot be exported as they are.
+        CannotGoOn: The export's table or its items are not as it left them.
         annotator.projects.export_store.ExportRefused: The store refused the export's writes.
-        ConflictError: The project's items are not all accepted or skipped, or changed since the export started.
-        ServiceUnavailableError: The store did not answer a write, or the annotator's database a step; the export is resumed
-            at its own door.
+        ServiceUnavailableError: The store did not answer.
+    """
+    try:
+        return await _write_export(store, project, export, session, owner, batch_bytes, part_bytes)
+    except ExportFenced:
+        raise
+    except Exception as exc:
+        # Its class beside what it says, scrubbed: the error itself may hold what `scrub` took out.
+        logger.warning(
+            "export %s of project %s failed: %s", export.export_id, project.project_id, session.scrub(str(exc)), extra={"error_class": type(exc).__name__}
+        )
+        if isinstance(exc, PoolBusy | StatementCancelled):
+            reason = _UNTAKEN
+        else:
+            reason = exc.detail if isinstance(exc, DomainError) else str(exc) if isinstance(exc, PublishRefusal) else UNEXPECTED
+        with contextlib.suppress(Exception):
+            # Items that cannot be exported are put right by changing them, which starts an export anew in any case.
+            await fail_export(store, export, owner, reason, goes_on=not isinstance(exc, CannotGoOn | PublishRefusal))
+        raise
+
+
+async def fail_export(store: AnnotatorStore, export: ProjectExport, owner: str, reason: str, *, goes_on: bool = True) -> None:
+    """Record that the export failed, saying why and what to do next: whether a person may have it go on where it stopped.
+
+    Raises:
+        ExportFenced: ``owner`` holds the export no more.
     """
 
-    async def change(apply: Callable[[ProjectExport, datetime], None]) -> ProjectExport:
-        return await store.change_export(project.project_id, export.export_id, owner, apply)
+    def failed(e: ProjectExport, now: datetime) -> None:
+        e.state, e.finished_at, e.resumable = ExportState.FAILED, now, goes_on
+        e.error = f"{reason} {RESUME if goes_on else START_ANEW}"
 
-    fenced = asyncio.Event()
-
-    async def beat() -> None:
-        """Renew the export's lease every third of it for as long as the run lasts, whatever step it is in. Fenced (another
-        run holds the export now), the run stops before its next write."""
-        while True:
-            await asyncio.sleep(lease_seconds / 3)
-            try:
-                await store.renew_export(project.project_id, export.export_id, owner, lease_seconds)
-            except ExportFenced:
-                fenced.set()
-                return
-            except Exception:
-                logger.warning("the lease on export %s could not be renewed this beat", export.export_id, exc_info=True)
-
-    beating = asyncio.get_running_loop().create_task(beat())
-    try:
-        version = await _write_export(store, project, export, session, change, batch_bytes, fenced)
-        return await change(lambda e, now: _end(e, now, ExportState.WRITTEN, version=version))
-    except Exception as exc:
-        # A step the annotator's database did not take: it was not done, and what the run wrote before it stands.
-        reason = _UNTAKEN if isinstance(exc, PoolBusy | StatementCancelled) else session.scrub(str(exc) or type(exc).__name__)
-        # Its class alone beside the reason: the error itself may hold what `scrub` took out.
-        logger.warning("export %s of project %s failed: %s", export.export_id, project.project_id, reason, extra={"error_class": type(exc).__name__})
-        # Unless the failure is on its record, the export is held for this run until the lease lapses.
-        again, wait = f"resume it in {lease_seconds} s, once this run's hold on it has lapsed", lease_seconds
-        with contextlib.suppress(Exception):
-            await change(lambda e, now: _end(e, now, ExportState.FAILED, error=reason))
-            again, wait = "resume it", 5
-        if isinstance(exc, PublishRefusal):
-            raise ConflictError(reason) from None
-        if isinstance(exc, PoolBusy | StatementCancelled):
-            raise ServiceUnavailableError(
-                f"export {export.export_id} {_UNTAKEN}: {again}",
-                headers={"Retry-After": str(wait)},
-                bound=exc.bound,
-            ) from None
-        if isinstance(exc, DomainError):
-            raise
-        raise ServiceUnavailableError(f"export {export.export_id} stopped, the store's answer unknown ({reason}): {again}") from None
-    finally:
-        beating.cancel()
-        await asyncio.gather(beating, return_exceptions=True)
-
-
-def _end(export: ProjectExport, now: datetime, state: ExportState, *, error: str | None = None, version: int | None = None) -> None:
-    export.state, export.error, export.finished_at, export.holder, export.lease_until = state, error, now, None, None
-    if version is not None:
-        export.version = version
+    await store.change_export(export.export_id, owner, failed)
 
 
 async def _write_export(
-    store: AnnotatorStore,
-    project: AnnotationProject,
-    export: ProjectExport,
-    session: ExportSession,
-    change: Callable[[Callable[[ProjectExport, datetime], None]], Awaitable[ProjectExport]],
-    batch_bytes: int,
-    fenced: asyncio.Event,
-) -> int:
-    material = await store.publish_material(project.project_id)
-    plan = await asyncio.to_thread(build_plan, project, material, publish_id=export.export_id, published_at=export.exported_at)
-    bounds = await asyncio.to_thread(batch_bounds, plan.rows, batch_bytes)
+    store: AnnotatorStore, project: AnnotationProject, export: ProjectExport, session: ExportSession, owner: str, batch_bytes: int, part_bytes: int
+) -> ProjectExport:
+    async def change(apply: Callable[[ProjectExport, datetime], None], *, wrote: bool = False) -> ProjectExport:
+        return await store.change_export(export.export_id, owner, apply, wrote=wrote)
 
-    def planned(e: ProjectExport, _now: datetime) -> None:
-        if not e.batches:
-            e.rows, e.batches = len(plan.rows), [PublishBatch(index=i, start=a, end=b) for i, (a, b) in enumerate(bounds)]
+    if not export.batches:
 
-    recorded = await change(planned)
-    if recorded.rows != len(plan.rows) or recorded.batches[-1].end != len(plan.rows):
-        raise ConflictError(f"this export was planned as {recorded.rows} rows, and the project now builds {len(plan.rows)}: {START_ANEW}")
-    metadata = table_metadata(project, plan, batches=len(recorded.batches))
-    uri = table_uri(recorded)
+        async def took(items: int) -> None:
+            def read(e: ProjectExport, _now: datetime) -> None:
+                e.items_read = items
+
+            await change(read)
+
+        plan = await plan_items(
+            store, project, publish_id=export.export_id, published_at=export.exported_at, batch_bytes=batch_bytes, part_bytes=part_bytes, took=took
+        )
+
+        def planned(e: ProjectExport, _now: datetime) -> None:
+            e.rows, e.batches, e.metadata = plan.row_count, plan.batches, tuple(table_metadata(project, plan).items())
+
+        export = await change(planned)
+    uri = table_uri(export)
     version = 0
-    for batch in recorded.batches:
+    for batch in export.batches:
         if batch.version is not None:
             version = batch.version
             continue
-        body = await asyncio.to_thread(encode_batch, plan.rows[batch.start : batch.end], metadata)
-        digest = hashlib.sha256(body).hexdigest()
+        table = await batch_table(
+            store, project, batch, publish_id=export.export_id, published_at=export.exported_at, metadata=dict(export.metadata), part_bytes=part_bytes
+        )
+        if table is None:
+            raise _changed(ITEMS_CHANGED, export, f"the project no longer holds the {batch.rows} rows batch {batch.index + 1} was planned of")
+        digest = await asyncio.to_thread(_digest, table)
 
         def intend(e: ProjectExport, now: datetime, index: int = batch.index, digest: str = digest) -> None:
             kept = e.batches[index]
             if kept.digest is None:
                 kept.digest, kept.first_sent_at = digest, now
 
+        # After the batch was read and before it is written: a reopened item ends the export in the transaction that
+        # reopens it, so what was read is the project as it stood wherever this is let through.
         recorded = await change(intend)
-        _stop_if(fenced, export)
         if recorded.batches[batch.index].digest != digest:
-            raise ConflictError(f"batch {batch.index + 1} of this export now holds other rows than when it was first written: {START_ANEW}")
-        version = await asyncio.to_thread(_write_batch, session, uri, batch, plan, metadata)
+            raise _changed(ITEMS_CHANGED, export, f"batch {batch.index + 1} holds other rows than when it was first written")
+        version = await written(partial(_write_batch, session, export, batch, table))
+        del table
 
-        def written(e: ProjectExport, _now: datetime, index: int = batch.index, version: int = version) -> None:
+        def landed(e: ProjectExport, _now: datetime, index: int = batch.index, version: int = version) -> None:
             e.batches[index].version = version
 
-        await change(written)
-    stands = await asyncio.to_thread(session.table_rows, uri)
-    held = stands[1] if stands is not None else 0
-    if held != len(plan.rows):
-        raise ConflictError(f"{uri} holds {held} rows, not the {len(plan.rows)} this export planned: another run wrote to it too; {START_ANEW}")
-    _stop_if(fenced, export)
-    await change(lambda _e, _now: None)
-    if recorded.kind is ExportKind.HUGGINGFACE:
-        _bucket, key = split_location(recorded.uri)
-        card = dataset_card(project, recorded, plan).encode()
-        await asyncio.to_thread(session.put, f"{key}/{HF_CARD}", card, "text/markdown; charset=utf-8")
-    return version
+        await change(landed, wrote=True)
+        await asyncio.to_thread(let_go)
+    stands = await asyncio.to_thread(session.stands, uri)
+    if stands != _after(len(export.batches) - 1):
+        raise _changed(TABLE_CHANGED, export, f"{uri} {_said(stands)}, not {_said(_after(len(export.batches) - 1))}")
+    if export.kind is ExportKind.HUGGINGFACE:
+        # Held still, or the folder would be called whole by a run that was told to stop.
+        await change(lambda _e, _now: None)
+        _bucket, key = split_location(export.uri)
+        card = dataset_card(project, export).encode()
+        await written(partial(session.put, f"{key}/{HF_CARD}", card, "text/markdown; charset=utf-8"))
+
+    def whole(e: ProjectExport, now: datetime) -> None:
+        e.state, e.error, e.finished_at, e.version, e.metadata = ExportState.WRITTEN, None, now, version, ()
+
+    return await change(whole)
 
 
-def _stop_if(fenced: asyncio.Event, export: ProjectExport) -> None:
-    if fenced.is_set():
-        raise ExportFenced(f"export {export.export_id} is held by another run now; this one stopped")
+def _digest(table: pa.Table) -> str:
+    return hashlib.sha256(encode_batch(table)).hexdigest()
 
 
-def _write_batch(session: ExportSession, uri: str, batch: PublishBatch, plan: PublishPlan, metadata: dict[str, str]) -> int:
-    """Write one batch unless the table shows it landed; refuse a table that holds neither count of rows around it."""
-    stands = session.table_rows(uri)
-    held = stands[1] if stands is not None else None
-    if stands is not None and held == batch.end:
+def _after(batch: int) -> tuple[int, int | None] | None:
+    """How a whole table stands once ``batch`` is in it, as `ExportSession.stands` says it: no table before the first."""
+    return None if batch < 0 else (batch + 1, batch)
+
+
+def _said(stands: tuple[int, int | None] | None) -> str:
+    return "is not there" if stands is None else f"at version {stands[0]}, by batch {stands[1]}"
+
+
+def _write_batch(session: ExportSession, export: ProjectExport, batch: PublishBatch, table: pa.Table) -> int:
+    """Write one batch unless the table shows it landed; refuse a table the batch before did not leave, before the write
+    and after it."""
+    uri = table_uri(export)
+    stands, before, after = session.stands(uri), _after(batch.index - 1), _after(batch.index)
+    if stands is not None and stands == after:
         logger.info("batch %d landed before its answer was had; recording it unsent", batch.index)
         return stands[0]
-    if (batch.index == 0 and stands is not None) or (batch.index > 0 and held != batch.start):
-        raise ConflictError(
-            f"{uri} holds {held if held is not None else 'no table'} rows, neither the {batch.start} before batch {batch.index + 1} "
-            f"nor the {batch.end} after it: {START_ANEW}"
-        )
-    table = pa.Table.from_pylist(plan.rows[batch.start : batch.end], schema=PUBLISHED_LABELS_SCHEMA.with_metadata(metadata))
-    return session.write(table, uri, create=batch.index == 0)
+    if stands != before:
+        raise _changed(TABLE_CHANGED, export, f"{uri} {_said(stands)}, neither {_said(before)} nor {_said(after)}")
+    version = session.write(table, uri, batch=batch.index)
+    if (version, batch.index) != after:
+        raise _changed(TABLE_CHANGED, export, f"batch {batch.index} landed at version {version} of {uri}: something was written beside it")
+    return version
 
 
 def session_for(settings: StoreSettings, export: ProjectExport, lance_session: lance.Session) -> ExportSession:

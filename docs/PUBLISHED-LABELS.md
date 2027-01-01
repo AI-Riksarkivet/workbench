@@ -46,7 +46,7 @@ written and shows it on the project's Publish screen.
 
 ## Whole or partial
 
-A publish is written in batches of at most `ANNOTATOR_PUBLISH_BATCH_BYTES` of Arrow body (16 MiB), cut when it first
+A publish is written in batches of at most `ANNOTATOR_PUBLISH_BATCH_BYTES` of Arrow body (16 MiB, and no more), cut when it first
 runs and kept by every later run of it: the table's create carries the first, and each further batch is an insert, one
 version each. Between two batches a reader sees a partial table (owner, 2026-11-30). A table holds the whole publish
 once it holds `annotation.row_count` rows, a key its schema carries from its first version:
@@ -360,7 +360,7 @@ its card. The card names `label_path` as a column like any other; the project's 
 table's metadata, which is read with Lance (`lance.dataset(...).schema.metadata`). `services/annotator/tests/test_exports.py` loads every export this way.
 
 A location outside the deployment's grant (`ANNOTATOR_EXPORT_GRANTS`) is refused before anything is written, and one the
-store refuses is answered in the same words: "the workbench was not granted <location>: …". The project read's
+store refuses ends the export in the same words: "The workbench may not write to <location>. …". The project read's
 `exports` (`{"store": …, "grants": [...]}`) says whether this deployment exports and where; the publish screen offers a
 target only under a granted location, and with no store (`ANNOTATOR_EXPORT_STORE_URL` unset) it offers none. As with a
 publish, a project is exported only once every item is accepted or skipped; the door refuses before it records an export.

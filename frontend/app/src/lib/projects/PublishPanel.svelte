@@ -56,7 +56,8 @@
 	const reason = $derived.by((): string | null => {
 		if (nowhere) return nowhere;
 		if (!mayPublish) return 'Only a manager of the project publishes it.';
-		return canPublish ? null : 'Close the labeling first, so that nothing more is sent to it.';
+		if (!canPublish) return 'Close the labeling first, so that nothing more is sent to it.';
+		return listing?.total === 0 ? 'The project has no items to publish.' : null;
 	});
 
 	const accepted = $derived(listing?.counts['accepted'] ?? 0);
@@ -185,6 +186,7 @@
 					variant="secondary"
 					class="w-fit"
 					disabled={firing || !mayPublish}
+					aria-describedby={reason === null ? undefined : 'publish-reason'}
 					onclick={() => void fire('abandon_publish')}
 				>
 					Abandon this publish

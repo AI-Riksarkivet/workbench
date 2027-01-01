@@ -134,6 +134,10 @@ spec:
             - { name: ANNOTATOR_PUBLISH_WAREHOUSE, value: {{ .Values.publish.warehouse | quote }} }
             - { name: ANNOTATOR_PUBLISH_BATCH_BYTES, value: {{ .Values.publish.batchBytes | int64 | quote }} }
             - { name: ANNOTATOR_LAKEHOUSE_KEY_LIFETIME_SECONDS, value: {{ .Values.publish.keyLifetimeSeconds | int64 | quote }} }
+            # How the publishes and exports are run in the background, both kinds alike (`runs`).
+            - { name: ANNOTATOR_RUN_CONCURRENCY, value: {{ .Values.runs.concurrency | int | quote }} }
+            - { name: ANNOTATOR_RUN_LEASE_SECONDS, value: {{ .Values.runs.leaseSeconds | int | quote }} }
+            - { name: ANNOTATOR_RUN_REDRIVE_SECONDS, value: {{ .Values.runs.redriveSeconds | quote }} }
             {{- with .Values.models.endpoint }}
             {{- if .url }}
             # The model endpoint assist asks (ADR 0023): called as this pod, on its own ServiceAccount token for the

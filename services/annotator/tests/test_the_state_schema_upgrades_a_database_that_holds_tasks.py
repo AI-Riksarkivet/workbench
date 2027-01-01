@@ -41,7 +41,7 @@ from annotator.api.v1.endpoints import projects, tasks
 from annotator.api.v1.endpoints.project_events import router
 from annotator.core.config import AnnotatorSettings
 from annotator.projects.label_format import LABEL_FORMAT_VERSION
-from annotator.projects.models import AnnotationProject, ProjectState, Shape, Task, TaskState
+from annotator.projects.models import AnnotationProject, ExportState, ProjectState, Shape, Task, TaskState
 from annotator.state.migrate import MIGRATION_LOCK, MigrationRefused
 from annotator.state.store import AnnotatorStore
 from annotator.text import MAX_ID
@@ -516,7 +516,8 @@ def _layout(database: StateDatabase) -> tuple[list[Any], list[Any], list[str]]:
 def _apply(database: StateDatabase, text: str) -> None:
     """Apply a schema's text as the migration does (`annotator.state.migrate`): as the migrator, in one transaction under
     the migration's lock."""
-    schema = Template(text).substitute(project_states=", ".join(f"'{s}'" for s in ProjectState), task_states=", ".join(f"'{s}'" for s in TaskState))
+    states = {"project_states": ProjectState, "task_states": TaskState, "export_states": ExportState}
+    schema = Template(text).substitute({name: ", ".join(f"'{value}'" for value in enum) for name, enum in states.items()})
     with _connect(database) as conn, conn.transaction():
         conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(database.migrator_role)))
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))

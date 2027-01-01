@@ -19,7 +19,7 @@ from typing import Final, Literal, NoReturn
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
-from annotator.projects.models import ProjectState, Task, TaskState, Transition
+from annotator.projects.models import TERMINAL_TASK_STATES, ProjectState, Task, TaskState, Transition
 from workbench.exceptions import ConflictError
 
 
@@ -133,7 +133,7 @@ PROJECT_EDGES: Final[dict[tuple[ProjectState, str], tuple[ProjectState, str | No
 PROJECT_SEND_STATES: Final[frozenset[ProjectState]] = frozenset({ProjectState.DRAFT, ProjectState.LABELING})
 
 #: The states a project's accepted labels may be exported from (ADR 0039): frozen and every state of its publish, where no
-#: item is sent; an export, like a publish, then refuses any item not yet accepted or skipped (`publish.build_plan`).
+#: item is sent; an export, like a publish, then refuses any item not yet accepted or skipped (`publish.Planner`).
 PROJECT_EXPORT_STATES: Final[frozenset[ProjectState]] = frozenset(
     {ProjectState.FROZEN, ProjectState.PUBLISHING, ProjectState.PUBLISH_FAILED, ProjectState.PUBLISHED}
 )
@@ -162,6 +162,11 @@ TASK_EDGES: Final[dict[tuple[TaskState, str], tuple[TaskState, str | None]]] = {
     (TaskState.ACCEPTED, "reopen"): (TaskState.CHANGES_REQUESTED, "can_manage"),
     (TaskState.SKIPPED, "requeue"): (TaskState.UNASSIGNED, "can_manage"),
 }
+
+#: The events by which a decided item is open again: what was being written of it as it stood then goes no further.
+LEAVES_TERMINAL: Final[frozenset[str]] = frozenset(
+    event for (state, event), (target, _permission) in TASK_EDGES.items() if state in TERMINAL_TASK_STATES and target not in TERMINAL_TASK_STATES
+)
 
 #: A reviewer may not accept their own submission (§5.2), checked against the task's `submitted_by`.
 #: Naming the events here keeps the rule discoverable from the machine — and gives

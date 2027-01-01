@@ -18,9 +18,12 @@ of one table always in key order — a consensus group's replicas and a send's t
 takes its project `FOR SHARE`, so it cannot interleave with a project write (`FOR NO KEY UPDATE`): a task cannot move
 while a publish checks that every task is terminal, and none moves once the project is frozen with a publish.
 
-**A publish run holds a lease on its project's row, never a connection** (`claim_publish`, `renew_publish`,
+**A publish run holds a lease on its project's row, never a connection** (`claim_publishes`, `renew_publish`,
 `release_publish`): every store call takes a pooled connection for one transaction and gives it back, so no connection
-is held across a call to the catalog.
+is held across a call to the catalog. **An export's run holds one on the export's own row** (`claim_exports`), and writes
+that row alone, so nobody saving an item waits for it. What either writes is read a part of the items at a time
+(`publish_part`), each part a transaction of its own. An item reopened while it is being written ends the export, in the
+transaction that reopens it (`_items_changed`).
 
 **What a query answers is not stored:** a project's counts, its task index and whether it may publish are read from
 the task rows in the same transaction (`task_states`).
@@ -33,8 +36,11 @@ written the next time the row is locked.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
+import operator
+from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -45,7 +51,7 @@ import psycopg.errors
 from psycopg import AsyncConnection, sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from pydantic import ValidationError as PydanticValidationError
 
 from annotator.judgement import Judgement, Verdict, agreed_with
@@ -54,6 +60,7 @@ from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.machines import (
     EDIT_PERMISSION,
     FROZEN_PROJECT_STATES,
+    LEAVES_TERMINAL,
     ONTOLOGY_FIELD,
     PROJECT_EXPORT_STATES,
     PROJECT_SEND_STATES,
@@ -83,6 +90,7 @@ from annotator.projects.models import (
     AutoCheck,
     Draft,
     DraftOrigin,
+    ExportKind,
     ExportState,
     ExportTarget,
     Link,
@@ -268,15 +276,17 @@ def _read_draft(document: dict[str, Any]) -> Draft:
     Raises:
         ConflictError: The draft names no label format version, or another than :data:`LABEL_FORMAT_VERSION`.
     """
-    task = document.get("task_id")
-    if "format_version" not in document:
-        raise ConflictError(f"the draft of task {task} names no label format version", extensions={"task": task})
-    named = document["format_version"]
+    _require_this_format(document.get("task_id"), document.get("format_version"))
+    return Draft.model_validate(document)
+
+
+def _require_this_format(task_id: str | None, named: int | None) -> None:
+    if named is None:
+        raise ConflictError(f"the draft of task {task_id} names no label format version", extensions={"task": task_id})
     if named != LABEL_FORMAT_VERSION:
         raise ConflictError(
-            f"the draft of task {task} is label format {named}, and this annotator reads label format {LABEL_FORMAT_VERSION}", extensions={"task": task}
+            f"the draft of task {task_id} is label format {named}, and this annotator reads label format {LABEL_FORMAT_VERSION}", extensions={"task": task_id}
         )
-    return Draft.model_validate(document)
 
 
 def _stored_draft(draft: Draft) -> Jsonb:
@@ -290,6 +300,13 @@ def _stored_draft(draft: Draft) -> Jsonb:
     if size > MAX_DRAFT_BYTES:
         raise DraftTooLarge(f"this change leaves the task's work at {size} bytes, past its cap of {MAX_DRAFT_BYTES} bytes")
     return Jsonb(None, dumps=lambda _document: text)
+
+
+class ClaimedExport(BaseModel):
+    """An export a run claimed: its project, and how many claims it has had since a batch was last written."""
+
+    project_id: str
+    attempts: int
 
 
 class TaskIndex(BaseModel):
@@ -406,6 +423,64 @@ def _task(document: dict[str, Any]) -> Task:
         return Task.model_validate(document)
     except PydanticValidationError as exc:
         refuse_unreadable_ontology(exc, "task", str(document.get("task_id") or "unknown"))
+
+
+class StoredItem(BaseModel):
+    """One item and its draft as they are stored, read into their models one at a time (:meth:`read`): a part of a
+    project's items weighs what it is stored as, and its models several times that."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    task_id: str
+    ontology: SkipValidation[LabelOntology]
+    read_at: datetime
+    task: bytes
+    draft_format: int | None
+    draft: bytes | None
+
+    def read(self) -> tuple[Task, Draft | None]:
+        """The item and its draft, as every reader sees them: a lapsed claim released, and a draft of another label format
+        refused by name. Without the suggestions it was sent with, which are nobody's labels."""
+        task = _task(json.loads(self.task) | {ONTOLOGY_FIELD: self.ontology})
+        lapse_expired_claim(task, self.read_at)
+        if self.draft is None:
+            return task, None
+        _require_this_format(self.task_id, self.draft_format)
+        return task, Draft.model_validate_json(self.draft)
+
+
+#: The most bytes of a draft one row of a part's answer holds. A connection's own buffer grows to the longest row it ever
+#: received and never shrinks, and a pool's connections take turns, so a few whole drafts of some megabytes would leave
+#: every one of them that large.
+_PIECE_BYTES: Final = 256 * 1024
+
+
+def _part(first: Literal[">", ">="]) -> sql.Composed:
+    """One part of a project's items: a walk of the index `tasks_of_project` from the first, a step an item, which stops
+    at the item that takes the part past its budget, so no document past that one is read. Each step finds its item before
+    it joins the draft: joined first, a large project's drafts are merged from the first at every step (1.4 s a part in
+    the middle of 50,000 items)."""
+    step = """
+        SELECT t.task_id, coalesce(t.ontology_version, (SELECT ontology_version FROM projects WHERE project_id = %(project)s)) AS version,
+            convert_to((t.document - 'prediction')::text, 'UTF8') AS task,
+            (d.document ->> 'format_version')::int AS draft_format, convert_to(d.document::text, 'UTF8') AS draft
+        FROM (SELECT * FROM tasks WHERE project_id = %(project)s AND task_id {past} ORDER BY task_id LIMIT 1) t
+        LEFT JOIN drafts d ON d.task_id = t.task_id"""
+    weight = "octet_length(i.task) + coalesce(octet_length(i.draft), 0)"
+    return sql.SQL(
+        "WITH RECURSIVE part AS ("
+        f"(SELECT i.*, {weight} AS bytes, 1 AS place FROM ({step.format(past=f'{first} %(start)s')}) i) "
+        f"UNION ALL SELECT i.*, part.bytes + {weight}, part.place + 1 FROM part CROSS JOIN LATERAL ({step.format(past='> part.task_id')}) i "
+        "WHERE part.bytes < %(budget)s) "
+        "SELECT task_id, version, clock_timestamp(), CASE WHEN piece = 0 THEN task END, draft_format, "
+        f"substring(draft FROM piece * {_PIECE_BYTES} + 1 FOR {_PIECE_BYTES}) "
+        f"FROM part CROSS JOIN LATERAL generate_series(0, greatest(coalesce(octet_length(draft), 0) - 1, 0) / {_PIECE_BYTES}) piece "
+        "WHERE place = 1 OR bytes <= %(budget)s ORDER BY place, piece"
+    ).format()
+
+
+_PART_FROM: Final = _part(">=")
+_PART_PAST: Final = _part(">")
 
 
 def _refuse_if_frozen(project: AnnotationProject, task: Task, event: str) -> None:
@@ -635,9 +710,10 @@ class AnnotatorStore:
         await conn.execute(
             "UPDATE projects SET state = %s, document = %s, "
             "publish_owner = CASE WHEN %s = 'publishing' THEN publish_owner END, "
-            "publish_lease_until = CASE WHEN %s = 'publishing' THEN publish_lease_until END "
+            "publish_lease_until = CASE WHEN %s = 'publishing' THEN publish_lease_until END, "
+            "publish_attempts = CASE WHEN %s = 'publishing' THEN publish_attempts ELSE 0 END "
             "WHERE project_id = %s",
-            (str(project.state), _stored("the project", document), str(project.state), str(project.state), project.project_id),
+            (str(project.state), _stored("the project", document), *([str(project.state)] * 3), project.project_id),
         )
 
     @staticmethod
@@ -711,28 +787,32 @@ class AnnotatorStore:
     # The publish lease
     # ---------------------------------------------------------------------------------------------
 
-    async def claim_publish(self, owner: str, lease_seconds: int, *, project_id: str | None = None, limit: int = 1, holding: Collection[str] = ()) -> list[str]:
+    async def claim_publishes(
+        self, owner: str, lease_seconds: int, *, project_id: str | None = None, limit: int = 1, holding: Collection[str] = ()
+    ) -> dict[str, int]:
         """Claim the publish lease of publishing projects no live run holds, for ``owner``, until ``lease_seconds`` past
-        the database's clock; answer the ids claimed. Named, it claims that one project or none; otherwise up to ``limit``,
+        the database's clock; answer the ids claimed, each with how many claims it has had since a batch was last written.
+        Named, it claims that one project or none; otherwise up to ``limit``,
         skipping rows another claim holds this moment, so replicas sweeping together never claim one project twice.
         ``holding`` are the projects the claimant still has a run of, which it never claims: a run on its way out would
         renew and release the new lease under the same owner."""
         if limit < 1:
-            return []
+            return {}
         async with self._transaction() as conn:
             rows = await (
                 await conn.execute(
-                    "UPDATE projects SET publish_owner = %s, publish_lease_until = clock_timestamp() + make_interval(secs => %s) "
+                    "UPDATE projects SET publish_owner = %s, publish_lease_until = clock_timestamp() + make_interval(secs => %s), "
+                    "publish_attempts = publish_attempts + 1 "
                     "WHERE project_id IN ("
                     "  SELECT project_id FROM projects"
                     "  WHERE state = 'publishing' AND (publish_lease_until IS NULL OR publish_lease_until <= clock_timestamp())"
                     "    AND (%s::text IS NULL OR project_id = %s) AND NOT (project_id = ANY(%s))"
                     "  ORDER BY publish_lease_until NULLS FIRST, project_id LIMIT %s FOR UPDATE SKIP LOCKED"
-                    ") RETURNING project_id",
+                    ") RETURNING project_id, publish_attempts",
                     (owner, lease_seconds, project_id, project_id, list(holding), limit),
                 )
             ).fetchall()
-            return sorted(str(row[0]) for row in rows)
+            return {str(claimed): int(attempts) for claimed, attempts in sorted(rows)}
 
     async def renew_publish(self, project_id: str, owner: str, lease_seconds: int) -> bool:
         """Extend ``owner``'s lease on the project's publish; `False` when it holds none (it lapsed and another run claimed
@@ -747,12 +827,14 @@ class AnnotatorStore:
             ).fetchone()
             return row is not None
 
-    async def release_publish(self, project_id: str, owner: str) -> None:
-        """Give up ``owner``'s lease, if it still holds it, so another run may claim the project at once."""
+    async def release_publish(self, project_id: str, owner: str, *, uncounted: bool = False) -> None:
+        """Give up ``owner``'s lease, if it still holds it, so another run may claim the project at once; ``uncounted``
+        where the run was stopped and did not fail, whose claim then counts for nothing."""
         async with self._transaction() as conn:
             await conn.execute(
-                "UPDATE projects SET publish_owner = NULL, publish_lease_until = NULL WHERE project_id = %s AND publish_owner = %s",
-                (project_id, owner),
+                "UPDATE projects SET publish_owner = NULL, publish_lease_until = NULL, publish_attempts = greatest(0, publish_attempts - %s) "
+                "WHERE project_id = %s AND publish_owner = %s",
+                (int(uncounted), project_id, owner),
             )
 
     async def _update_project(
@@ -836,6 +918,8 @@ class AnnotatorStore:
                 project.pending_publish_id = project.pending_publish_at = project.pending_target_namespace = None
                 project.pending_writes = None
                 project.publish_error = project.publish_progress = project.publish_progress_at = None
+            if event == "open":
+                await _items_changed(conn, project, "Labeling was opened again")
             if project.state is not target:
                 project.state = target
                 # What may be done with every item changes with it, so an open page reads the project and its items again.
@@ -1037,16 +1121,18 @@ class AnnotatorStore:
         return kept[0]
 
     async def record_batch(self, project_id: str, fence: PublishFence, index: int, version: int) -> None:
-        """Record the version batch ``index`` committed: the next run starts after it.
+        """Record the version batch ``index`` committed: the next run starts after it, and the claims before it no longer
+        count (`claim_publishes`).
 
         Raises:
             PublishFenced: The run's fence does not hold.
         """
 
-        async def change(_conn: Connection, project: AnnotationProject) -> None:
+        async def change(conn: Connection, project: AnnotationProject) -> None:
             for batch in project.pending_writes.planned if project.pending_writes else []:
                 if batch.index == index:
                     batch.version = version
+            await conn.execute("UPDATE projects SET publish_attempts = 0 WHERE project_id = %s", (project_id,))
 
         await self._update_project(project_id, change, fence=fence)
 
@@ -1114,105 +1200,161 @@ class AnnotatorStore:
 
         return await self._update_project(project_id, change)
 
-    async def begin_export(
-        self, project_id: str, *, target_id: str, export_id: str, uri: str, started_by: str, owner: str, lease_seconds: int
-    ) -> ProjectExport:
-        """Record a new export to the project's target ``target_id``, writing at ``uri``, held by ``owner`` for
-        ``lease_seconds``, its instant the database's clock. Past :data:`MAX_EXPORTS_KEPT`, the oldest no run holds (finished,
-        or one a run left writing whose lease lapsed) leave the record; what they wrote stays in the store.
+    async def begin_export(self, project_id: str, *, target_id: str, export_id: str, uri: str, started_by: str) -> ProjectExport:
+        """Record a new export to the project's target ``target_id``, writing at ``uri``, for a run to claim, its instant
+        the database's clock. Past :data:`MAX_EXPORTS_KEPT`, the oldest that ended leave the record; what they wrote stays
+        in the store.
 
         Raises:
             IllegalTransition: The project is in a state no export is taken from, its items are not all terminal, or it
                 names no such target.
         """
-        kept: list[ProjectExport] = []
-
-        async def change(conn: Connection, project: AnnotationProject) -> None:
-            await _refuse_unexportable(conn, project)
+        async with self._transaction() as conn:
+            # For writing, though the project is not written: no item of it is reopened, and no other export begun, between
+            # what is judged here and the row.
+            project = await self._lock_project(conn, project_id, write=True)
+            index = await _refuse_unexportable(conn, project)
             target = next((t for t in project.export_targets if t.target_id == target_id), None)
             if target is None:
-                raise IllegalTransition("project", project.state, "export", message=f"the project names no export target {target_id}")
-            now = await _clock(conn)
+                raise IllegalTransition("project", project.state, "export", message=TARGET_GONE)
+            await _refuse_second_export(conn, project, target.kind, target.location)
             export = ProjectExport(
                 export_id=export_id,
                 target_id=target_id,
                 kind=target.kind,
                 location=target.location,
                 uri=uri,
-                exported_at=now,
+                exported_at=await _clock(conn),
                 started_by=started_by,
-                holder=owner,
-                lease_until=now + _seconds(lease_seconds),
+                items=index.total,
             )
+            await conn.execute(
+                "DELETE FROM exports WHERE export_id IN (SELECT export_id FROM exports WHERE project_id = %(project)s AND state <> 'writing' "
+                "ORDER BY exported_at, export_id LIMIT greatest(0, (SELECT count(*) FROM exports WHERE project_id = %(project)s) - %(kept)s + 1))",
+                {"project": project_id, "kept": MAX_EXPORTS_KEPT},
+            )
+            held = await (await conn.execute("SELECT count(*) FROM exports WHERE project_id = %s", (project_id,))).fetchone()
+            if held is not None and held[0] >= MAX_EXPORTS_KEPT:
+                raise IllegalTransition(
+                    "project",
+                    project.state,
+                    "export",
+                    message=f"{MAX_EXPORTS_KEPT} exports of this project are being written now. Wait until one ends, then export again.",
+                )
+            await conn.execute(
+                "INSERT INTO exports (export_id, project_id, state, exported_at, document) VALUES (%s, %s, %s, %s, %s)",
+                (export_id, project_id, str(export.state), export.exported_at, _stored("the export", export.model_dump(mode="json"))),
+            )
+            await _announce(conn, "items", project_id)
+            return export
 
-            def live(e: ProjectExport) -> bool:
-                return e.state is ExportState.WRITING and e.lease_until is not None and e.lease_until > now
+    async def exports_of(self, project_id: str, *, last: int = MAX_EXPORTS_KEPT) -> list[ProjectExport]:
+        """The project's ``last`` exports, oldest first."""
+        async with self._transaction() as conn:
+            rows = await (
+                await conn.execute("SELECT document FROM exports WHERE project_id = %s ORDER BY exported_at DESC, export_id DESC LIMIT %s", (project_id, last))
+            ).fetchall()
+        return [ProjectExport.model_validate(document) for (document,) in reversed(rows)]
 
-            project.exports.append(export)
-            while len(project.exports) > MAX_EXPORTS_KEPT:
-                old = next((e for e in project.exports if not live(e)), None)
-                if old is None:
-                    raise IllegalTransition("project", project.state, "export", message=f"{MAX_EXPORTS_KEPT} exports of this project are being written now")
-                project.exports.remove(old)
-            kept.append(export.model_copy(deep=True))
+    async def get_export(self, export_id: str) -> ProjectExport | None:
+        async with self._transaction() as conn:
+            row = await (await conn.execute("SELECT document FROM exports WHERE export_id = %s", (export_id,))).fetchone()
+        return None if row is None else ProjectExport.model_validate(row[0])
 
-        await self._update_project(project_id, change)
-        return kept[0]
-
-    async def resume_export(self, project_id: str, export_id: str, *, owner: str, lease_seconds: int) -> ProjectExport:
-        """Take a failed export, or one whose run stopped renewing its lease, over for ``owner``.
+    async def resume_export(self, project_id: str, export_id: str, resumed_by: str) -> ProjectExport:
+        """Have a failed export written on from where it stopped, for ``resumed_by``, its claims counted anew.
 
         Raises:
             NotFoundError: The project keeps no such export.
-            IllegalTransition: It is written, or a live run holds it, or the project is no longer one an export is
-                taken from (`begin_export`).
+            IllegalTransition: It did not fail, or it may not go on, or the project is no longer one an export is
+                taken from, or another export is being written to the same place (`begin_export`).
         """
-        kept: list[ProjectExport] = []
-
-        async def change(conn: Connection, project: AnnotationProject) -> None:
-            export = _export_of(project, export_id)
+        async with self._transaction() as conn:
+            project = await self._lock_project(conn, project_id, write=True)
+            row = await (
+                await conn.execute("SELECT document FROM exports WHERE export_id = %s AND project_id = %s FOR NO KEY UPDATE", (export_id, project_id))
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(EXPORT_GONE)
+            export = ProjectExport.model_validate(row[0])
+            if export.state is not ExportState.FAILED:
+                how = "was written to its end already" if export.state is ExportState.WRITTEN else "is being written now"
+                raise IllegalTransition("export", export.state, "resume", message=f"This export {how}.")
+            if not export.resumable:
+                raise IllegalTransition("export", export.state, "resume", message=export.error or EXPORT_GONE)
             await _refuse_unexportable(conn, project)
-            now = await _clock(conn)
-            if export.state is ExportState.WRITTEN:
-                raise IllegalTransition("export", export.state, "resume", message=f"export {export_id} is written already")
-            if export.state is ExportState.WRITING and export.lease_until is not None and export.lease_until > now:
-                raise IllegalTransition("export", export.state, "resume", message=f"export {export_id} is being written now")
-            export.state, export.error, export.holder, export.lease_until = ExportState.WRITING, None, owner, now + _seconds(lease_seconds)
-            kept.append(export.model_copy(deep=True))
+            await _refuse_second_export(conn, project, export.kind, export.location)
+            export.state, export.error, export.finished_at, export.resumed_by = ExportState.WRITING, None, None, resumed_by
+            await _write_export(conn, export)
+            await _announce(conn, "items", project_id)
+            await conn.execute("UPDATE exports SET attempts = 0 WHERE export_id = %s", (export_id,))
+            return export
 
-        await self._update_project(project_id, change)
-        return kept[0]
+    async def claim_exports(
+        self, owner: str, lease_seconds: int, *, export_id: str | None = None, limit: int = 1, holding: Collection[str] = ()
+    ) -> dict[str, ClaimedExport]:
+        """Claim the exports no live run writes, as `claim_publishes` claims publishes, oldest first."""
+        if limit < 1:
+            return {}
+        async with self._transaction() as conn:
+            rows = await (
+                await conn.execute(
+                    "UPDATE exports SET owner = %s, lease_until = clock_timestamp() + make_interval(secs => %s), attempts = attempts + 1 "
+                    "WHERE export_id IN ("
+                    "  SELECT export_id FROM exports WHERE state = 'writing' AND (lease_until IS NULL OR lease_until <= clock_timestamp())"
+                    "    AND (%s::text IS NULL OR export_id = %s) AND NOT (export_id = ANY(%s))"
+                    "  ORDER BY exported_at, export_id LIMIT %s FOR UPDATE SKIP LOCKED"
+                    ") RETURNING export_id, project_id, attempts",
+                    (owner, lease_seconds, export_id, export_id, list(holding), limit),
+                )
+            ).fetchall()
+            return {str(claimed): ClaimedExport(project_id=project_id, attempts=attempts) for claimed, project_id, attempts in sorted(rows)}
 
-    async def renew_export(self, project_id: str, export_id: str, owner: str, lease_seconds: int) -> ProjectExport:
-        """Extend ``owner``'s lease on the export by ``lease_seconds`` from now.
+    async def renew_export(self, export_id: str, owner: str, lease_seconds: int) -> bool:
+        """Extend ``owner``'s lease on the export; `False` when it holds none any more."""
+        async with self._transaction() as conn:
+            row = await (
+                await conn.execute(
+                    "UPDATE exports SET lease_until = clock_timestamp() + make_interval(secs => %s) WHERE export_id = %s AND owner = %s RETURNING export_id",
+                    (lease_seconds, export_id, owner),
+                )
+            ).fetchone()
+            return row is not None
+
+    async def release_export(self, export_id: str, owner: str, *, uncounted: bool = False) -> None:
+        """Give up ``owner``'s lease on the export, as `release_publish` does a publish's."""
+        async with self._transaction() as conn:
+            await conn.execute(
+                "UPDATE exports SET owner = NULL, lease_until = NULL, attempts = greatest(0, attempts - %s) WHERE export_id = %s AND owner = %s",
+                (int(uncounted), export_id, owner),
+            )
+
+    async def change_export(self, export_id: str, owner: str, change: Callable[[ProjectExport, datetime], None], *, wrote: bool = False) -> ProjectExport:
+        """Apply ``change`` to the export while ``owner`` holds it, and answer it as changed. Its own row alone is locked,
+        so a run never waits for the project nor holds anyone up in it. ``wrote`` where a batch was written: the claims
+        before it no longer count.
 
         Raises:
-            ExportFenced: ``owner`` does not hold the export's lease any more.
+            ExportFenced: ``owner`` does not hold the export's lease any more, or the export ended.
         """
-
-        def renewed(export: ProjectExport, now: datetime) -> None:
-            export.lease_until = now + _seconds(lease_seconds)
-
-        return await self.change_export(project_id, export_id, owner, renewed)
-
-    async def change_export(self, project_id: str, export_id: str, owner: str, change: Callable[[ProjectExport, datetime], None]) -> ProjectExport:
-        """Apply ``change`` to the export while ``owner`` holds it, and answer it as changed.
-
-        Raises:
-            ExportFenced: ``owner`` does not hold the export's lease any more.
-        """
-        kept: list[ProjectExport] = []
-
-        async def apply(conn: Connection, project: AnnotationProject) -> None:
-            export = _export_of(project, export_id)
-            now = await _clock(conn)
-            if export.holder != owner or export.lease_until is None or export.lease_until <= now:
+        async with self._transaction() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT document, clock_timestamp(), project_id FROM exports WHERE export_id = %s AND owner = %s AND lease_until > clock_timestamp() FOR NO KEY UPDATE",
+                    (export_id, owner),
+                )
+            ).fetchone()
+            if row is None:
                 raise ExportFenced(f"export {export_id} is not held by this run any more")
+            document, now, export_of = row
+            export = ProjectExport.model_validate(document)
             change(export, now)
-            kept.append(export.model_copy(deep=True))
-
-        await self._update_project(project_id, apply)
-        return kept[0]
+            await _write_export(conn, export)
+            if export.state is not ExportState.WRITING:
+                await _announce(conn, "items", export_of)
+            if wrote:
+                await conn.execute("UPDATE exports SET attempts = 0 WHERE export_id = %s", (export_id,))
+            return export
 
     # ---------------------------------------------------------------------------------------------
     # Sending and dropping tasks
@@ -1569,18 +1711,23 @@ class AnnotatorStore:
             groups.setdefault(str(group), set()).add(str(task_id))
         return groups
 
-    async def publish_material(self, project_id: str) -> list[tuple[Task, Draft | None]]:
-        """Every task of the project with its draft, in task-id order: what a publish builds its plan from."""
+    async def publish_part(self, project_id: str, start: str, *, inclusive: bool, budget: int) -> deque[StoredItem]:
+        """The project's items from ``start`` on (past it unless ``inclusive``) in task-id order, each with its draft, as
+        many as ``budget`` bytes of stored text hold and at least one; none past the last. As they are stored: reading one
+        is :meth:`StoredItem.read`'s, which a run does in a thread."""
         async with self._transaction() as conn:
-            rows = await (
-                await conn.execute(
-                    f"SELECT {_TASK}, clock_timestamp(), d.document FROM {_TASKS} LEFT JOIN drafts d ON d.task_id = t.task_id "
-                    "WHERE t.project_id = %s ORDER BY t.task_id",
-                    (project_id,),
-                )
-            ).fetchall()
-            tasks = await self._tasks_of(conn, rows, lapse=True)
-        return [(task, None if row[4] is None else _read_draft(row[4])) for task, row in zip(tasks, rows, strict=True)]
+            # Binary, so a document comes as its own bytes: a text of any other alphabet costs two to four bytes a letter
+            # as a Python string, and the parser reads bytes.
+            cursor = conn.cursor(binary=True)
+            named = {"project": project_id, "start": start, "budget": budget}
+            rows = await (await cursor.execute(_PART_FROM if inclusive else _PART_PAST, named)).fetchall()
+            versions = await self._ontologies_of(conn, sorted({(project_id, str(row[1])) for row in rows}))
+        part: deque[StoredItem] = deque()
+        for _, pieces in itertools.groupby(rows, key=operator.itemgetter(0)):
+            (task_id, version, read_at, task, draft_format, draft), *more = pieces
+            whole = b"".join([draft, *(piece[-1] for piece in more)]) if more else draft
+            part.append(StoredItem(task_id=task_id, ontology=versions[project_id, version], read_at=read_at, task=task, draft_format=draft_format, draft=whole))
+        return part
 
     # ---------------------------------------------------------------------------------------------
     # Task transitions
@@ -1639,7 +1786,7 @@ class AnnotatorStore:
         """
         async with self._transaction() as conn:
             # `reopen` leaves `accepted`, which voids any canonical pick naming the task: a write to the project.
-            task, project, siblings, now = await self._lock_task(conn, task_id, project_write=event == "reopen")
+            task, project, siblings, now = await self._lock_task(conn, task_id, project_write=event in LEAVES_TERMINAL)
 
             target, permission = task_transition(task.state, event)
             if permission is None:
@@ -1690,6 +1837,7 @@ class AnnotatorStore:
 
             task.transitions.append(Transition(at=now, by=actor, event=event, from_state=task.state, to_state=target))
             leaving_accepted = task.state is TaskState.ACCEPTED
+            changed = False
             task.state = target
             if event == "claim":
                 # A self-claim: the holder IS the actor. The duration falls back to the project's lease captured at send.
@@ -1736,6 +1884,10 @@ class AnnotatorStore:
                 # A pick is void once its target leaves `accepted`: a pick surviving reopen, resubmit and re-accept would
                 # make canonical work the adjudicator never saw.
                 project.adjudications = {group: pick for group, pick in project.adjudications.items() if pick.task_id != task_id}
+                changed = True
+            if event in LEAVES_TERMINAL:
+                changed |= await _items_changed(conn, project, "An item was reopened")
+            if changed:
                 await self._write_project(conn, project)
             await _write_task(conn, task)
             return task
@@ -2367,11 +2519,44 @@ class ExportFenced(ConflictError):
     """An export run's write to its record, refused: another run holds the export now, or its lease lapsed."""
 
 
-def _export_of(project: AnnotationProject, export_id: str) -> ProjectExport:
-    export = next((e for e in project.exports if e.export_id == export_id), None)
-    if export is None:
-        raise NotFoundError(f"project {project.project_id} keeps no export {export_id}")
-    return export
+async def _write_export(conn: Connection, export: ProjectExport) -> None:
+    """Write the export's row, which the transaction holds. One that ended is held by no run."""
+    await conn.execute(
+        "UPDATE exports SET state = %(state)s, document = %(document)s, owner = CASE WHEN %(state)s = 'writing' THEN owner END, "
+        "lease_until = CASE WHEN %(state)s = 'writing' THEN lease_until END WHERE export_id = %(export)s",
+        {"state": str(export.state), "document": _stored("the export", export.model_dump(mode="json")), "export": export.export_id},
+    )
+
+
+async def _items_changed(conn: Connection, project: AnnotationProject, what: str) -> bool:
+    """End what was being written of the project's items as they stood, now that one of them is to change (``what``, a
+    sentence without its end), in the transaction that changes it: an export not written to its end goes no further and
+    says so, and a publish that failed with part of it written is not gone on with, while one that wrote nothing is
+    planned again. Whether the project was changed."""
+    rows = await (
+        await conn.execute(
+            "SELECT document FROM exports WHERE project_id = %s AND state <> 'written' ORDER BY export_id FOR NO KEY UPDATE", (project.project_id,)
+        )
+    ).fetchall()
+    for (document,) in rows:
+        export = ProjectExport.model_validate(document)
+        if export.state is ExportState.WRITING:
+            export.state, export.finished_at = ExportState.FAILED, await _clock(conn)
+            export.error = f"{what} while this export was being written. {EXPORT_ONCE_SETTLED}"
+        elif export.resumable:
+            export.error = f"{what}, so this export cannot go on. {EXPORT_ONCE_SETTLED}"
+        else:
+            continue
+        export.resumable = False
+        await _write_export(conn, export)
+        await _announce(conn, "items", project.project_id)
+    if (writes := project.pending_writes) is None:
+        return False
+    if writes.sent:
+        writes.outdated = True
+    else:
+        project.pending_writes = None
+    return True
 
 
 def _seconds(seconds: int) -> timedelta:
@@ -2499,23 +2684,47 @@ async def _announce(conn: Connection, kind: Literal["task", "lease", "draft", "i
     await conn.execute("SELECT pg_notify(%s, %s)", (LIVE_CHANNEL, json.dumps(payload, separators=(",", ":"))))
 
 
-async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> None:
+#: The way on from an export whose items changed.
+EXPORT_ONCE_SETTLED: Final = "Export again once every item is accepted or skipped."
+#: What a door says of a target or an export the project no longer names.
+TARGET_GONE: Final = "This place to export to was removed from the project. Add it again to export to it."
+EXPORT_GONE: Final = "The project no longer keeps this export. Export again to start a new one."
+
+
+async def _refuse_second_export(conn: Connection, project: AnnotationProject, kind: ExportKind, location: str) -> None:
+    """Refuse an export to a place another one is being written to, while the transaction holds the project: the two would
+    hold the same rows, and a double click starts both."""
+    row = await (
+        await conn.execute(
+            "SELECT 1 FROM exports WHERE project_id = %s AND state = 'writing' AND document ->> 'kind' = %s AND document ->> 'location' = %s LIMIT 1",
+            (project.project_id, str(kind), location),
+        )
+    ).fetchone()
+    if row is not None:
+        raise IllegalTransition(
+            "project", project.state, "export", message="An export to this place is being written now. Wait until it ends, then export again."
+        )
+
+
+async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> TaskIndex:
     """Refuse an export of a project its publish would refuse: one not frozen (or past), or whose items are not all
-    terminal (§5.1), read from the task rows while the transaction holds the project, so nothing is recorded first."""
+    terminal (§5.1), read from the task rows while the transaction holds the project, so nothing is recorded first. The
+    index it judged by."""
     if project.state not in PROJECT_EXPORT_STATES:
         raise IllegalTransition(
-            "project", project.state, "export", message=f"a project is exported once its labeling is closed, and this one {PROJECT_STATE_WORDS[project.state]}"
+            "project", project.state, "export", message=f"A project is exported once its labeling is closed, and this one {PROJECT_STATE_WORDS[project.state]}."
         )
     index = await _task_index(conn, project.project_id)
     if not index.total:
-        raise IllegalTransition("project", project.state, "export", message="the project has no items to export")
+        raise IllegalTransition("project", project.state, "export", message="The project has no items to export.")
     if not index.may_publish:
         raise IllegalTransition(
             "project",
             project.state,
             "export",
-            message=f"every item must be accepted or skipped before the project is exported: {index.terminal} of {index.total} are",
+            message=f"Every item must be accepted or skipped before the project is exported. {index.terminal} of {index.total} are.",
         )
+    return index
 
 
 async def _task_index(conn: Connection, project_id: str, *, named: list[str] | None = None) -> TaskIndex:

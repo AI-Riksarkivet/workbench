@@ -309,7 +309,8 @@ interface Project {
 	abandoned_publishes?: Record<string, unknown>[];
 	published?: (Record<string, unknown> & { published_by: string }) | null;
 	export_targets?: Record<string, unknown>[];
-	exports?: (Record<string, unknown> & { started_by: string })[];
+	/** Its exports, which the annotator keeps beside the project: on its read, never on the project itself. */
+	exports?: (Record<string, unknown> & { started_by: string; resumed_by: string | null })[];
 	judge_model: string;
 	sampling: Strategy;
 	sampling_model: string;
@@ -647,8 +648,7 @@ function seed(sub: string): World {
 	const minutes = project('minutes', {
 		title: 'Minutes',
 		state: 'publish_failed',
-		publish_error:
-			'the catalog is unavailable (annotations$acme$minutes_0a1b2c3d4e5f stands at version 2, holding 2 of 4 batches; publishing again writes the rest)',
+		publish_error: 'The lakehouse did not answer. Publish again to go on from where it stopped.',
 		publish_progress: 'writing batch 3 of 4 to annotations$acme$minutes_0a1b2c3d4e5f',
 		pending_writes: {
 			table_id: 'annotations$acme$minutes_0a1b2c3d4e5f',
@@ -668,7 +668,7 @@ function seed(sub: string): World {
 		title: 'Ledgers',
 		state: 'publish_failed',
 		publish_error:
-			'batch 2 of 2 encodes to other bytes than were first sent under its key, which the catalog refuses: abandon this publish on the Publish screen (what it wrote stays, named on the project) and publish again',
+			"The project's items are not as they were when this publish read them. Abandon this publish and publish again. What it wrote stays, named on the project.",
 		publish_progress: 'writing batch 2 of 2 to annotations$acme$ledgers_9f8e7d6c5b4a',
 		pending_writes: {
 			table_id: 'annotations$acme$ledgers_9f8e7d6c5b4a',
@@ -1518,14 +1518,19 @@ const LIVE_HEARTBEAT_SECONDS = 5;
 const frame = (event: string, data: unknown): string =>
 	`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
-/** What a world looks like now: each project's state, each task's record, and each draft's revision. */
+/** What a world looks like now: each project's state with each of its exports', each task's record, and each draft's revision. */
 function pictureOf(world: World): {
 	projects: Map<string, string>;
 	tasks: Map<string, string>;
 	drafts: Map<string, number>;
 } {
 	return {
-		projects: new Map([...world.projects].map(([id, p]) => [id, p.state])),
+		projects: new Map(
+			[...world.projects].map(([id, p]) => [
+				id,
+				[p.state, ...(p.exports ?? []).map((made) => `${made.export_id} ${made.state}`)].join(),
+			]),
+		),
 		tasks: new Map([...world.tasks].map(([id, t]) => [id, JSON.stringify(t)])),
 		drafts: new Map([...world.drafts].map(([id, d]) => [id, d.revision])),
 	};
@@ -1943,10 +1948,11 @@ export async function projectsDoor(
 				people: namesOf([
 					(p as unknown as { auto_accept?: { set_by?: string } }).auto_accept?.set_by,
 					p.published?.published_by,
-					...(p.exports ?? []).map((made) => made.started_by),
+					...(p.exports ?? []).flatMap((made) => [made.started_by, made.resumed_by]),
 					...Object.values(p.adjudications).map((pick) => pick.by),
 				]),
 				exports: EXPORT_REACH,
+				recent_exports: (p.exports ?? []).slice(-5),
 			});
 		}
 		// The listing, or with `/tasks/<task>/similar` the project's items most like that task's, nearest first, under the
@@ -2478,7 +2484,7 @@ export async function projectsDoor(
 			if (!EXPORT_REACH.grants.some((g) => location === g || location.startsWith(`${g}/`)))
 				return answer(
 					{
-						detail: `the workbench was not granted ${location}: this deployment may export under ${EXPORT_REACH.grants.join(' and ')} only`,
+						detail: `The workbench may not write to ${location}. Choose a place under ${EXPORT_REACH.grants.join(' or ')}.`,
 					},
 					403,
 				);
@@ -2487,6 +2493,15 @@ export async function projectsDoor(
 				{ target_id: `target${(p!.export_targets ?? []).length}`, kind, location, added_by: sub },
 			];
 			return answer(withCounts(world, p!), 201);
+		}
+		const target = rest.match(/^\/export-targets\/([^/]+)$/);
+		if (target && req.method === 'DELETE') {
+			const hidden = unseen();
+			if (hidden) return hidden;
+			const refused = gate('can_manage');
+			if (refused) return refused;
+			p!.export_targets = (p!.export_targets ?? []).filter((t) => t.target_id !== target[1]);
+			return answer(withCounts(world, p!));
 		}
 		const exportTo = rest.match(/^\/export-targets\/([^/]+)\/exports$/);
 		if (exportTo && req.method === 'POST') {
@@ -2497,26 +2512,67 @@ export async function projectsDoor(
 			const target = (p!.export_targets ?? []).find((t) => t.target_id === exportTo[1]) as
 				| { target_id: string; kind: string; location: string }
 				| undefined;
-			if (!target) return answer({ detail: `project ${id} names no export target` }, 404);
-			const exportId = '5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
+			if (!target)
+				return answer(
+					{
+						detail:
+							'This place to export to was removed from the project. Add it again to export to it.',
+					},
+					404,
+				);
+			if (
+				(p!.exports ?? []).some(
+					(made) =>
+						made.state === 'writing' &&
+						made.kind === target.kind &&
+						made.location === target.location,
+				)
+			)
+				return answer(
+					{
+						detail:
+							'An export to this place is being written now. Wait until it ends, then export again.',
+					},
+					409,
+				);
+			const exportId = `${(p!.exports ?? []).length + 1}e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b`;
 			const uri = `${target.location}/${p!.slug}_${exportId.slice(0, 12)}${target.kind === 'lance' ? '.lance' : ''}`;
 			const made = {
 				export_id: exportId,
-				target_id: target.target_id,
 				kind: target.kind,
 				location: target.location,
 				uri,
 				exported_at: new Date().toISOString(),
 				started_by: sub,
-				state: 'written',
-				rows: 1,
-				batches: [{ version: 1 }],
-				version: 1,
+				resumed_by: null,
+				state: 'writing',
+				items: 1_200,
+				items_read: 0,
+				batches: 0,
+				batches_written: 0,
+				rows: null,
 				error: null,
-				finished_at: new Date().toISOString(),
+				resumable: true,
 			};
 			p!.exports = [...(p!.exports ?? []), made];
-			return answer(made, 201);
+			return answer(made, 202);
+		}
+		const resumed = rest.match(/^\/exports\/([^/]+)\/resume$/);
+		if (resumed && req.method === 'POST') {
+			const hidden = unseen();
+			if (hidden) return hidden;
+			const refused = gate('can_publish');
+			if (refused) return refused;
+			const made = (p!.exports ?? []).find((kept) => kept.export_id === resumed[1]);
+			if (!made)
+				return answer(
+					{
+						detail: 'The project no longer keeps this export. Export again to start a new one.',
+					},
+					404,
+				);
+			Object.assign(made, { state: 'writing', error: null, resumed_by: sub });
+			return answer(made, 202);
 		}
 		if (rest === '/events' && req.method === 'POST') {
 			const hidden = unseen();

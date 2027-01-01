@@ -24,6 +24,7 @@ from annotator.projects.models import (
     PublishBatch,
     PublishFence,
     PublishFenced,
+    PublishInputs,
     PublishRecord,
     PublishWrites,
     Shape,
@@ -142,7 +143,9 @@ async def test_an_abandoned_publish_is_named_on_the_project_and_the_next_publish
     table = f"{TARGET}$t_{first.pending_publish_id[:12]}"
     planned = [PublishBatch(index=0, start=0, end=1), PublishBatch(index=1, start=1, end=2)]
     fence = PublishFence(publish_id=first.pending_publish_id)
-    await store.plan_publish(project_id, fence, PublishWrites(table_id=table, batches=2, rows=2, planned=planned))
+    await store.plan_publish(
+        project_id, fence, PublishWrites(table_id=table, batches=2, rows=2, planned=planned, shapes=2, metadata=(), inputs=PublishInputs())
+    )
     await store.intend_batch(project_id, fence, 0, "d0")
     await store.record_batch(project_id, fence, 0, 1)
     await store.note_progress(project_id, fence, "writing batch 2 of 2")
@@ -209,7 +212,7 @@ async def test_a_publish_runs_write_is_refused_once_its_fence_no_longer_holds(st
     run's work nor scribble on a publish that ended."""
     project_id = await _with_tasks(store, TaskState.ACCEPTED)
     published = await store.fire_project(project_id, event="publish", actor="henry", target_namespace=TARGET)
-    assert await store.claim_publish("run-a", 300, project_id=project_id) == [project_id]
+    assert await store.claim_publishes("run-a", 300, project_id=project_id) == {project_id: 1}
     fence = PublishFence(publish_id=published.pending_publish_id, owner="run-a")
     await store.note_progress(project_id, fence, "writing batch 1 of 2")
     match moved:
@@ -217,7 +220,7 @@ async def test_a_publish_runs_write_is_refused_once_its_fence_no_longer_holds(st
             await store.fire_project(project_id, event="publish_failed", actor="henry", error="refused", fence=fence)
         case "another-run-holds-the-lease":
             await store.release_publish(project_id, "run-a")
-            assert await store.claim_publish("run-b", 300, project_id=project_id) == [project_id]
+            assert await store.claim_publishes("run-b", 300, project_id=project_id) == {project_id: 2}
         case _:
             await store.renew_publish(project_id, "run-a", 0)
     before = await store.get_project(project_id)

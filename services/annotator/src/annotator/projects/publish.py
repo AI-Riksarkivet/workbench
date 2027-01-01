@@ -17,9 +17,8 @@ Three rules carry the weight:
    *decisions* would be incomplete on the record and a consumer could not build an exclusion set.
    "No shapes" and "no row" are different claims, and only one of them is true.
 3. **Attribution comes from the task, never from the payload.** `submitted_by` / `reviewed_by` are
-   written by the store's transition from the OIDC-verified subject. The draft's `author` records who last SAVED
-   — under `fix_and_accept` that is the reviewer — so the two are carried separately rather than
-   collapsed into one "who did this", which would credit the wrong person in either direction.
+   written by the store's transition from the OIDC-verified subject. The draft's `author` records who last SAVED,
+   which under `fix_and_accept` is the reviewer, so it says nothing of who labeled the item and is not published.
 
 Provenance rides the rows: they carry `annotated_by` / `reviewed_by`, so a consumer answers "who annotated
 this row" with no graph query. The publish names its run (the publish id) and every input its items captured in the
@@ -28,8 +27,11 @@ catalog Context, and the catalog commits both with the table and records the der
 
 from __future__ import annotations
 
+import itertools
 import json
-from collections.abc import Sequence
+import logging
+from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any, Final, Literal
 
@@ -38,7 +40,7 @@ from pydantic import BaseModel, Field
 
 from annotator.item_time import in_item_base
 from annotator.projects.label_format import class_type, format_metadata, mask_type
-from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, Shape, Task, TaskState, labels_of
+from annotator.projects.models import MODEL_SOURCE, AnnotationProject, Draft, Link, PublishBatch, PublishInputs, Shape, Task, TaskState, labels_of
 from workbench.arrow_ipc import encode_arrow_stream
 from workbench.published_labels import (
     ACCEPTED_COUNT_KEY,
@@ -54,8 +56,14 @@ from workbench.published_labels import (
 from workbench.source_names import SOURCE_SEPARATOR
 
 
+logger = logging.getLogger(__name__)
+
+
 #: The only state that contributes SHAPES. Every other terminal state contributes a sentinel row.
 _SHAPES_FROM: Final[frozenset[TaskState]] = frozenset({TaskState.ACCEPTED})
+
+#: How many of a published table's items were skipped, in its schema's metadata beside the counts pipelines read.
+SKIPPED_COUNT_KEY: Final = "annotation.skipped_count"
 
 #: What `accepted_kind` says: a label a person stands behind, or a model's proposal accepted with no person by the
 #: project's automatic acceptance (ADR 0031, `Shape.auto_accepted`; `docs/PUBLISHED-LABELS.md`).
@@ -182,58 +190,54 @@ PUBLISHED_COLUMNS: Final[tuple[str, ...]] = tuple(PUBLISHED_LABELS_SCHEMA.names)
 
 class PublishRefusal(ValueError):
     """A publish that must not proceed. Raised rather than returning a partial plan — a publish that
-    silently drops rows is worse than one that stops and says why."""
+    silently drops rows is worse than one that stops and says why. Its words are read by a person; the ids they leave out
+    are in the log."""
+
+
+def item_named(task: Task) -> str:
+    """The item as a refusal names it: its keys, as its dataset's tables hold them."""
+    return " / ".join(task.source.keys)[:120]
+
+
+def _refused(reason: str, found: str) -> PublishRefusal:
+    """``reason`` for the person, what was ``found`` for the log."""
+    logger.warning("the project's labels cannot be written: %s", found)
+    return PublishRefusal(reason)
 
 
 class Attribution(BaseModel):
     """Who produced one task's outcome, taken entirely from server-written fields."""
 
-    task_id: str
     outcome: str
     annotated_by: str
     annotated_at: datetime | None = None
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
     review_action: str | None = None
-    #: Who last SAVED the shapes. Usually the annotator; under `fix_and_accept` it is the reviewer,
-    #: which is exactly the case that makes collapsing these two fields a lie.
-    drafted_by: str = ""
-    shape_count: int = 0
     lead_time_seconds: float | None = None
 
 
 class PublishPlan(BaseModel):
-    """Everything the publish workflow needs, decided in one pass so the rows it writes and the
-    lineage it emits cannot drift apart."""
+    """What the whole of a publish's items comes to, read once from each of them in turn (:class:`Planner`): its counts,
+    the tables they were read from, and where each batch of its rows starts. Never the rows, which are as many as the
+    project's labels: each batch reads its own again (:class:`BatchRows`)."""
 
     project_id: str
     publish_id: str
-    rows: list[dict[str, Any]] = Field(default_factory=list)
-    attributions: list[Attribution] = Field(default_factory=list)
-    #: Per source dataset, the DISTINCT captured versions (sorted, `None` = uncaptured). Collected
-    #: at plan time from the tasks' send captures, as each published row names its item's.
+    accepted_count: int = 0
+    skipped_count: int = 0
+    row_count: int = 0
+    #: Rows that are real shapes. Sentinels are decisions, not annotations, and counting them as labels would overstate
+    #: every published dataset by its skip rate.
+    shape_count: int = 0
+    batches: list[PublishBatch] = Field(default_factory=list)
+    #: Per source dataset, the DISTINCT captured versions (sorted, `None` = uncaptured), as each published row names its
+    #: item's.
     dataset_versions: dict[str, list[int | None]] = Field(default_factory=dict)
     #: Items whose send recorded NO dataset at all. They appear nowhere in `dataset_versions`, so
     #: without this count a plan mixing captured and uncaptured items would name inputs as though complete — stamping a
     #: READ edge that claims provenance for items that never recorded any (the A-1 audit finding).
     sources_uncaptured: int = 0
-    #: Consensus v1: replica group id → its member task ids (sorted). Only groups that reached the
-    #: publish appear; ordinary items are absent.
-    replica_groups: dict[str, list[str]] = Field(default_factory=dict)
-
-    @property
-    def accepted_count(self) -> int:
-        return sum(1 for a in self.attributions if a.outcome == "accepted")
-
-    @property
-    def skipped_count(self) -> int:
-        return sum(1 for a in self.attributions if a.outcome == "skipped")
-
-    @property
-    def shape_count(self) -> int:
-        """Rows that are real shapes. Sentinels are decisions, not annotations, and counting them as
-        labels would overstate every published dataset by its skip rate."""
-        return sum(1 for r in self.rows if r["shape_type"] != NO_SHAPE)
 
 
 def _lead_time(task: Task) -> float | None:
@@ -252,7 +256,7 @@ def _lead_time(task: Task) -> float | None:
     return held
 
 
-def _attribution(task: Task, draft: Draft | None, outcome: str) -> Attribution:
+def _attribution(task: Task, outcome: str) -> Attribution:
     """Project one terminal task into an attribution row.
 
     `submitted_by` is required for an ACCEPTED task a person decided (one its project's automatic acceptance took was
@@ -263,17 +267,17 @@ def _attribution(task: Task, draft: Draft | None, outcome: str) -> Attribution:
     that skipped it, or to nobody.
     """
     if outcome == "accepted" and not task.submitted_by and (task.auto_acceptance is None or task.auto_acceptance.closed_at is not None):
-        raise PublishRefusal(f"task {task.task_id} is accepted but records no submitter — refusing to publish anonymous work")
+        raise _refused(
+            f"Nobody is recorded as having submitted the item {item_named(task)}. Reopen it and have it submitted again.",
+            f"task {task.task_id} is accepted and names no submitter",
+        )
     return Attribution(
-        task_id=task.task_id,
         outcome=outcome,
         annotated_by=task.submitted_by or "",
         annotated_at=task.submitted_at,
         reviewed_by=task.reviewed_by,
         reviewed_at=task.reviewed_at,
         review_action=task.review_action,
-        drafted_by=draft.author if draft else "",
-        shape_count=len(draft.shapes) if draft else 0,
         lead_time_seconds=_lead_time(task),
     )
 
@@ -288,8 +292,8 @@ def _row(
     published_at: datetime,
     links: list[Link] | None = None,
 ) -> dict[str, Any]:
-    """One row of `PUBLISHED_LABELS_SCHEMA`. `shape=None` builds the sentinel. `links` is the
-    DRAFT's full edge list — the row publishes only the edges leaving this shape."""
+    """One row of `PUBLISHED_LABELS_SCHEMA`. `shape=None` builds the sentinel. `links` are the edges that leave
+    this shape."""
     source = task.source
     return {
         "project_id": project.project_id,
@@ -325,7 +329,7 @@ def _row(
         "char_start": shape.char_start if shape else None,
         "char_end": shape.char_end if shape else None,
         "attributes": _json_attributes(shape),
-        "links": _json_links(shape, links),
+        "links": _json_links(links),
         "group": shape.group if shape else None,
         "difficult": bool(shape.difficult) if shape else False,
         "source": _source_kind(shape),
@@ -375,16 +379,16 @@ def _model_id(shape: Shape | None) -> str | None:
     return (shape.source or "").removeprefix(MODEL_SOURCE)
 
 
-def _json_links(shape: Shape | None, links: list[Link] | None) -> str:
-    """The JSON text for one row's `links` — the edges LEAVING this shape, `[{"name", "to"}]`.
+def _json_links(links: list[Link] | None) -> str:
+    """The JSON text for one row's `links` — the edges that leave its shape, `[{"name", "to"}]`.
 
     Sorted like `_json_attributes` (replay determinism), and always valid JSON: `[]` for the
     sentinel, a shapeless row, or a draft with no relations — never `""`, which the `pa.json_()`
     column refuses at write time."""
-    if shape is None or not links:
+    if not links:
         return "[]"
     outgoing = sorted(
-        ({"name": link.name, "to": link.to_shape} for link in links if link.from_shape == shape.shape_id),
+        ({"name": link.name, "to": link.to_shape} for link in links),
         key=lambda e: (e["name"], e["to"]),
     )
     return json.dumps(outgoing, separators=(",", ":"))
@@ -404,98 +408,138 @@ def _json_attributes(shape: Shape | None) -> str:
     return json.dumps(dict(sorted(shape.attributes.items())), separators=(",", ":")) if shape else "{}"
 
 
-def build_plan(
-    project: AnnotationProject,
-    pairs: Sequence[tuple[Task, Draft | None]],
-    *,
-    publish_id: str,
-    published_at: datetime,
-) -> PublishPlan:
-    """Decide the whole publish in one pass.
+def item_rows(project: AnnotationProject, task: Task, draft: Draft | None, *, publish_id: str, published_at: datetime) -> Iterator[dict[str, Any]]:
+    """The rows one item contributes, in order, each built as it is asked for.
 
-    `pairs` is every task in the project with its draft (or `None`). A non-terminal task is a
-    programming error at this point — the `publish` transition's precondition already refused it —
-    so it is refused loudly rather than skipped quietly.
+    Raises:
+        PublishRefusal: The item is not decided, its record names nobody who submitted it, or its labels are timed and its
+            time base is not known.
     """
-    plan = PublishPlan(project_id=project.project_id, publish_id=publish_id)
-    for task, _draft in pairs:
-        if task.replica_of:
-            group = plan.replica_groups.setdefault(task.replica_of, [])
-            if task.task_id not in group:
-                group.append(task.task_id)
-                group.sort()
+    if task.state is TaskState.ACCEPTED:
+        attribution = _attribution(task, "accepted")
+        # A label is a shape a person made or kept. One a person turned down (`rejected`) is not a label, and neither
+        # is a proposal nobody settled, which no accepted item holds (ADR 0019) and which is left out here whatever
+        # path a draft took. A link is published only between two shapes that are.
+        shapes, links = labels_of(draft)
+        # Every time in its item's base, the one its dataset declares (`annotator.item_time`). A timed row of an item
+        # whose base is not kept names no frame or sample of it: the publish door reads the base of every such item
+        # before the publish starts, so one here is an item whose dataset declared none then.
+        shapes = [in_item_base(shape, task.media.time_base) for shape in shapes]
+        if unbased := [s.shape_id for s in shapes if s.time_base is not None and s.time_base != task.media.time_base]:
+            raise _refused(
+                f"The item {item_named(task)} has labels with times, and its dataset does not say how long a unit of them lasts. "
+                "Whoever looks after the dataset must give it a time base.",
+                f"task {task.task_id}'s labels {unbased[:5]} are timed and its item's time base is not known",
+            )
+        if not shapes:
+            # Accepted with no shapes is a real decision ("nothing to annotate here"), and it is
+            # recorded as one rather than vanishing.
+            yield _row(project, task, attribution, None, publish_id=publish_id, published_at=published_at)
+        leaving: dict[str, list[Link]] = defaultdict(list)
+        for link in links:
+            leaving[link.from_shape].append(link)
+        for shape in shapes:
+            yield _row(project, task, attribution, shape, publish_id=publish_id, published_at=published_at, links=leaving.get(shape.shape_id))
+    elif task.state is TaskState.SKIPPED:
+        # ONE sentinel row, and NONE of the draft's shapes (§7.1).
+        yield _row(project, task, _attribution(task, "skipped"), None, publish_id=publish_id, published_at=published_at)
+    else:
+        raise _refused(f"The item {item_named(task)} is neither accepted nor skipped. Accept or skip it.", f"task {task.task_id} is {task.state}")
+
+
+#: Where a pick of the best copy names none that is accepted.
+PICK_AGAIN: Final = "The copy picked as the best of an item is not among its accepted copies. Pick the best copy again under Copies."
+
+
+class Planner:
+    """Decides a whole publish from its items taken one after another, in task-id order, holding none of them.
+
+    What only the whole can say is refused at the end (:meth:`plan`): a pick that names no accepted replica of its group,
+    then the first item that cannot be published. ``batch_bytes`` is the estimate a batch is cut at (:func:`row_bytes`):
+    the rows alone decide the cut, so the same items always make the same batches. A row past it on its own is a batch of
+    its own, and a plan has at least one batch."""
+
+    def __init__(self, project: AnnotationProject, *, publish_id: str, published_at: datetime, batch_bytes: int) -> None:
+        self._project = project
+        self._published_at = published_at
+        self._batch_bytes = batch_bytes
+        self._plan = PublishPlan(project_id=project.project_id, publish_id=publish_id)
+        #: The items of each group somebody picked from, and their states: what a pick is judged by.
+        self._picked_from: dict[str, dict[str, TaskState]] = {}
+        self._refusal: PublishRefusal | None = None
+        self._open = PublishBatch(index=0, start=0, end=0)
+        self._open_bytes = 0
+
+    def take(self, task: Task, draft: Draft | None) -> None:
+        """The next item."""
+        if task.replica_of in self._project.adjudications:
+            self._picked_from.setdefault(task.replica_of, {})[task.task_id] = task.state
         # Version capture per source, from the SEND capture, as each published row names its item's. Only the table the
         # server stamped at send is an input; a source with none (a dataset that declares no search, a send that named
         # no dataset) is uncaptured.
         if source := task.source.table:
-            versions = plan.dataset_versions.setdefault(source, [])
+            versions = self._plan.dataset_versions.setdefault(source, [])
             if task.source.dataset_version not in versions:
                 versions.append(task.source.dataset_version)
                 versions.sort(key=lambda v: (v is not None, v if v is not None else 0))
         else:
-            plan.sources_uncaptured += 1
-
-    # A pick that no longer names an ACCEPTED replica is refused, not silently dropped: the group
-    # was adjudicated, then someone reopened the winner, and a published project whose canonical
-    # pick points at work that is not in the accepted set would lie about what was published.
-    states = {task.task_id: task.state for task, _ in pairs}
-    for group, adjudication in sorted(project.adjudications.items()):
-        if group not in plan.replica_groups:
-            raise PublishRefusal(f"adjudication for group {group} names {adjudication.task_id}, but no replica of that group reached this publish")
-        if adjudication.task_id not in plan.replica_groups[group]:
-            # Membership by `replica_of` — the authoritative grouping — not by id shape: a
-            # client-chosen id like `g1-r1-r2` (a member of group `g1-r1`) passes any string check
-            # on `g1` (audit finding), and a pick naming another group's work as canonical lies.
-            raise PublishRefusal(f"adjudication for group {group} names {adjudication.task_id}, which is not a member of that group — re-adjudicate")
-        picked_state = states.get(adjudication.task_id)
-        if picked_state is not TaskState.ACCEPTED:
-            raise PublishRefusal(
-                f"adjudication for group {group} names {adjudication.task_id}, which is {picked_state} rather than accepted — re-adjudicate the group"
-            )
-    for task, draft in pairs:
+            self._plan.sources_uncaptured += 1
+        if self._refusal is not None:
+            return
+        try:
+            for index, row in enumerate(item_rows(self._project, task, draft, publish_id=self._plan.publish_id, published_at=self._published_at)):
+                self._count(task, index, row)
+        except PublishRefusal as refusal:
+            self._refusal = refusal
+            return
         if task.state is TaskState.ACCEPTED:
-            attribution = _attribution(task, draft, "accepted")
-            plan.attributions.append(attribution)
-            # A label is a shape a person made or kept. One a person turned down (`rejected`) is not a label, and neither
-            # is a proposal nobody settled, which no accepted item holds (ADR 0019) and which is left out here whatever
-            # path a draft took. A link is published only between two shapes that are.
-            shapes, links = labels_of(draft)
-            # Every time in its item's base, the one its dataset declares (`annotator.item_time`). A timed row of an item
-            # whose base is not kept names no frame or sample of it: the publish door reads the base of every such item
-            # before the publish starts, so one here is an item whose dataset declared none then.
-            shapes = [in_item_base(shape, task.media.time_base) for shape in shapes]
-            if unbased := [s.shape_id for s in shapes if s.time_base is not None and s.time_base != task.media.time_base]:
-                raise PublishRefusal(
-                    f"task {task.task_id}'s labels {unbased[:5]} are timed and its item's time base is not known: "
-                    "its dataset must declare one (docs/PUBLISHED-LABELS.md § Time)"
-                )
-            if not shapes:
-                # Accepted with no shapes is a real decision ("nothing to annotate here"), and it is
-                # recorded as one rather than vanishing.
-                plan.rows.append(_row(project, task, attribution, None, publish_id=publish_id, published_at=published_at))
-            for shape in shapes:
-                plan.rows.append(_row(project, task, attribution, shape, publish_id=publish_id, published_at=published_at, links=links))
-        elif task.state is TaskState.SKIPPED:
-            # ONE sentinel row, and NONE of the draft's shapes (§7.1).
-            attribution = _attribution(task, draft, "skipped")
-            plan.attributions.append(attribution)
-            plan.rows.append(_row(project, task, attribution, None, publish_id=publish_id, published_at=published_at))
+            self._plan.accepted_count += 1
         else:
-            raise PublishRefusal(f"task {task.task_id} is {task.state}, not terminal — the publish precondition was not met")
-    return plan
+            self._plan.skipped_count += 1
 
+    def _count(self, task: Task, index: int, row: dict[str, Any]) -> None:
+        """Put the item's row ``index`` in the batch it belongs to."""
+        cost = row_bytes(row)
+        at = self._plan.row_count
+        if at > self._open.start and self._open_bytes + cost > self._batch_bytes:
+            self._close()
+        if at == self._open.start:
+            self._open.first_task, self._open.first_row = task.task_id, index
+        self._open_bytes += cost
+        self._plan.row_count += 1
+        self._plan.shape_count += row["shape_type"] != NO_SHAPE
 
-class PublishInputs(BaseModel):
-    """What a publish names as its run's inputs: every catalog table its items came from, at the version each was
-    captured at, and how many sources could name none."""
+    def _close(self) -> None:
+        at = self._plan.row_count
+        self._open.end = at
+        self._plan.batches.append(self._open)
+        self._open, self._open_bytes = PublishBatch(index=len(self._plan.batches), start=at, end=at), 0
 
-    #: ``(table id, version)``, sorted: each distinct pair the items captured.
-    tables: list[tuple[str, int]] = Field(default_factory=list)
-    #: Sources that name no input: a table recorded with no captured version, and items whose source names no table.
-    uncaptured: int = 0
-    #: Captured table versions of a source other than the lakehouse: recorded in the published rows (`item_table`), and
-    #: never an input, since a lakehouse commit names only the lakehouse's own tables.
-    outside: int = 0
+    def plan(self) -> PublishPlan:
+        """The plan of every item taken.
+
+        Raises:
+            PublishRefusal: The items cannot be published.
+        """
+        # A pick that no longer names an ACCEPTED replica is refused, not silently dropped: the group
+        # was adjudicated, then someone reopened the winner, and a published project whose canonical
+        # pick points at work that is not in the accepted set would lie about what was published.
+        for group, adjudication in sorted(self._project.adjudications.items()):
+            members = self._picked_from.get(group)
+            if members is None:
+                raise _refused(PICK_AGAIN, f"the pick of group {group} names {adjudication.task_id}, and the project holds no copy of that group")
+            if adjudication.task_id not in members:
+                # Membership by `replica_of` — the authoritative grouping — not by id shape: a
+                # client-chosen id like `g1-r1-r2` (a member of group `g1-r1`) passes any string check
+                # on `g1` (audit finding), and a pick naming another group's work as canonical lies.
+                raise _refused(PICK_AGAIN, f"the pick of group {group} names {adjudication.task_id}, which is not a member of that group")
+            picked_state = members[adjudication.task_id]
+            if picked_state is not TaskState.ACCEPTED:
+                raise _refused(PICK_AGAIN, f"the pick of group {group} names {adjudication.task_id}, which is {picked_state} rather than accepted")
+        if self._refusal is not None:
+            raise self._refusal
+        self._close()
+        return self._plan
 
 
 def publish_inputs(plan: PublishPlan, lakehouse: str) -> PublishInputs:
@@ -521,7 +565,7 @@ def publish_inputs(plan: PublishPlan, lakehouse: str) -> PublishInputs:
     return PublishInputs(tables=sorted(tables), uncaptured=uncaptured, outside=outside)
 
 
-def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: int) -> dict[str, str]:
+def table_metadata(project: AnnotationProject, plan: PublishPlan) -> dict[str, str]:
     """The keys every batch's Arrow schema carries as its metadata, so the table's schema holds them from its first
     version, where any stock reader finds them (`lance.dataset(...).schema.metadata`; `docs/PUBLISHED-LABELS.md`). All
     strings, as schema metadata is a bytes map: the numbers are rendered here rather than left to a serializer.
@@ -533,11 +577,11 @@ def table_metadata(project: AnnotationProject, plan: PublishPlan, *, batches: in
     return {
         PROJECT_ID_KEY: project.project_id,
         PUBLISH_ID_KEY: plan.publish_id,
-        TASK_COUNT_KEY: str(len(plan.attributions)),
+        TASK_COUNT_KEY: str(plan.accepted_count + plan.skipped_count),
         ACCEPTED_COUNT_KEY: str(plan.accepted_count),
-        "annotation.skipped_count": str(plan.skipped_count),
-        ROW_COUNT_KEY: str(len(plan.rows)),
-        "annotation.batch_count": str(batches),
+        SKIPPED_COUNT_KEY: str(plan.skipped_count),
+        ROW_COUNT_KEY: str(plan.row_count),
+        "annotation.batch_count": str(len(plan.batches)),
         "annotation.review_required": str(project.review_required).lower(),
         CLASSES_KEY: classes_said([PublishedClass(name=c.name, colour=c.colour, parent=c.parent, group=c.group) for c in project.ontology.classes]),
         # §7.1: a downstream consumer must know what SHAPE of labels this table holds. `kind` is a
@@ -566,29 +610,60 @@ def row_bytes(row: dict[str, Any]) -> int:
     return size
 
 
-def batch_bounds(rows: Sequence[dict[str, Any]], budget: int) -> list[tuple[int, int]]:
-    """The plan's rows cut into consecutive ``(start, end)`` batches, each estimated to encode within ``budget`` bytes.
-
-    Decided by the rows alone, so every run of one publish cuts the same batches and each is written once under its own
-    key. A row past the budget on its own is a batch of its own; a plan has at least one batch."""
-    bounds: list[tuple[int, int]] = []
-    start, size = 0, 0
-    for index, row in enumerate(rows):
-        cost = row_bytes(row)
-        if index > start and size + cost > budget:
-            bounds.append((start, index))
-            start, size = index, 0
-        size += cost
-    bounds.append((start, len(rows)))
-    return bounds
+#: How many rows, and about how many bytes of them, wait as Python values before they become Arrow. A row's values weigh
+#: some ten times what they encode to, so a batch is never whole as rows, only as the Arrow it is sent as.
+CHUNK_ROWS: Final = 1_000
+CHUNK_BYTES: Final = 1024 * 1024
 
 
-def encode_batch(rows: Sequence[dict[str, Any]], metadata: dict[str, str]) -> bytes:
-    """One batch of rows as the Arrow-IPC stream body a catalog write door takes, typed by the published schema (so an
-    all-sentinel batch still carries every column's type) and carrying the table's metadata.
+class BatchRows:
+    """The rows of one batch as the Arrow table it is sent as, from the items that hold them taken one after another."""
 
-    Built from the rows alone, never from a slice of a larger table, whose buffers encode differently: measured 2026-11-30
-    on pyarrow 25.0.0, the same rows encode to the same bytes in one process and across processes (three runs under
-    different hash seeds, one SHA-256), which is what lets a later run send a batch again under the key it was first
-    sent with (`annotator.projects.saga`)."""
-    return encode_arrow_stream(pa.Table.from_pylist(list(rows), schema=PUBLISHED_LABELS_SCHEMA.with_metadata(metadata)))
+    def __init__(self, project: AnnotationProject, batch: PublishBatch, *, publish_id: str, published_at: datetime) -> None:
+        self._project = project
+        self._batch = batch
+        self._publish_id = publish_id
+        self._published_at = published_at
+        self._rows: list[dict[str, Any]] = []
+        self._bytes = 0
+        self._chunks: list[pa.Table] = []
+        #: How many of the batch's rows were taken.
+        self.held = 0
+
+    @property
+    def whole(self) -> bool:
+        return self.held == self._batch.rows
+
+    def take(self, task: Task, draft: Draft | None) -> None:
+        """The next item, from the batch's `first_task` on: of that one, the rows from `first_row`."""
+        skipped = self._batch.first_row if task.task_id == self._batch.first_task else 0
+        rows = item_rows(self._project, task, draft, publish_id=self._publish_id, published_at=self._published_at)
+        for row in itertools.islice(rows, skipped, skipped + self._batch.rows - self.held):
+            self._rows.append(row)
+            self._bytes += row_bytes(row)
+            self.held += 1
+            if len(self._rows) >= CHUNK_ROWS or self._bytes >= CHUNK_BYTES:
+                self._flush()
+
+    def _flush(self) -> None:
+        self._chunks.append(pa.Table.from_pylist(self._rows, schema=PUBLISHED_LABELS_SCHEMA))
+        self._rows, self._bytes = [], 0
+
+    def table(self, metadata: dict[str, str]) -> pa.Table:
+        """The batch, typed by the published schema (so an all-sentinel batch still carries every column's type) and
+        carrying the table's ``metadata``, each column one array."""
+        if self._rows or not self._chunks:
+            self._flush()
+        chunks, self._chunks = self._chunks, []
+        whole = chunks[0] if len(chunks) == 1 else pa.concat_tables(chunks).combine_chunks()
+        return whole.replace_schema_metadata(metadata)
+
+
+def encode_batch(table: pa.Table) -> bytes:
+    """One batch as the Arrow-IPC stream body a catalog write door takes.
+
+    A later run sends a batch again under the key it was first sent with (`annotator.projects.saga`), so the same rows
+    must encode to the same bytes. They do, in one process and across processes (measured 2026-11-30 on pyarrow 25.0.0,
+    three runs under different hash seeds), and however many chunks the table was made of, once they are one array a
+    column (the recorded bodies of `test_a_publish_read_in_parts_writes_what_it_always_wrote.py`)."""
+    return encode_arrow_stream(table)

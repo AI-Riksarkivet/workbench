@@ -9,18 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import lance
+import pyarrow as pa
 from lance_namespace import CreateNamespaceRequest, NamespaceAlreadyExistsError
 
 from annotator.projects.label_format import LABEL_FORMAT_VERSION
 from annotator.projects.lakehouse import CatalogPublisher
 from annotator.projects.models import AnnotationProject, Draft, Link, Shape, Task, TaskState
 from annotator.projects.ontology import LabelClass, LabelOntology
-from annotator.projects.publish import build_plan, encode_batch, publish_inputs, table_metadata
+from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, Planner, PublishPlan, encode_batch, item_rows, publish_inputs, table_metadata
 from annotator.projects.saga import PublishRun, run_id_of, table_id_for, write_key
 from tests.media_catalog import LAKE
 from tests.stand_in_lakehouse import StandInLakehouse
@@ -80,6 +81,30 @@ def labelled(
     return task, draft
 
 
+class Whole(PublishPlan):
+    """A publish decided and, beside what it comes to, every row of it in order, which a run never holds."""
+
+    rows: list[dict[str, Any]]
+
+
+def planned(
+    of: AnnotationProject, items: Iterable[tuple[Task, Draft | None]], *, publish_id: str, published_at: datetime, batch_bytes: int = 16 * 1024 * 1024
+) -> Whole:
+    """``items`` as a publish of them plans them."""
+    held = list(items)
+    planner = Planner(of, publish_id=publish_id, published_at=published_at, batch_bytes=batch_bytes)
+    for task, draft in held:
+        planner.take(task, draft)
+    plan = planner.plan()
+    rows = [row for task, draft in held for row in item_rows(of, task, draft, publish_id=publish_id, published_at=published_at)]
+    return Whole(**dict(plan), rows=rows)
+
+
+def body_of(rows: list[dict[str, Any]], metadata: dict[str, str]) -> bytes:
+    """``rows`` as one write of a publish carries them."""
+    return encode_batch(pa.Table.from_pylist(rows, schema=PUBLISHED_LABELS_SCHEMA.with_metadata(metadata)))
+
+
 def publish(
     lakehouse: StandInLakehouse,
     of: AnnotationProject,
@@ -93,8 +118,8 @@ def publish(
 ) -> str:
     """Publish ``of``'s ``items`` and answer the table's qualified name. ``said`` replaces what the table's metadata says;
     ``written`` of the ``batches`` are written, all of them when it is ``None``: fewer is a publish under way."""
-    plan = build_plan(of, items, publish_id=publish_id, published_at=at)
-    metadata = {**table_metadata(of, plan, batches=batches), **(said or {})}
+    plan = planned(of, items, publish_id=publish_id, published_at=at)
+    metadata = {**table_metadata(of, plan), "annotation.batch_count": str(batches), **(said or {})}
     table = table_id_for(of, publish_id, NAMESPACE)
     run = PublishRun(run_id=run_id_of(publish_id), inputs=publish_inputs(plan, LAKE).tables)
     catalog = connect_catalog(lakehouse.url, token=None)
@@ -104,6 +129,6 @@ def publish(
     publisher = CatalogPublisher(lakehouse.url, source=LAKE, session=lance.Session())
     each = -(-len(plan.rows) // batches)
     for batch in range(batches if written is None else written):
-        body = encode_batch(plan.rows[batch * each : (batch + 1) * each], metadata)
+        body = body_of(plan.rows[batch * each : (batch + 1) * each], metadata)
         asyncio.run(publisher.write_batch(table, body, create=batch == 0, key=write_key(publish_id, f"batch:{batch}"), run=run))
     return f"{LAKE}~{table}"

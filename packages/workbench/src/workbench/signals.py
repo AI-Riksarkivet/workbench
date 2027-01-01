@@ -138,7 +138,6 @@ class Bound(StrEnum):
     SEARCH_RATE = "search_rate"
     LIVE_STREAMS = "live_streams"
     LIVE_STREAMS_PER_PERSON = "live_streams_per_person"
-    EXPORT_RUNS = "export_runs"
     DATABASE_POOL = "database_pool"
     DATABASE_STATEMENT = "database_statement"
 
@@ -156,7 +155,7 @@ class Poll(StrEnum):
     MODEL_SERVER = "model_server"
     DATABASE_LOGIN = "database_login"
     AUTHORIZATION_STORE = "authorization_store"
-    PUBLISH_SWEEP = "publish_sweep"
+    RUN_SWEEP = "run_sweep"
 
 
 class Polled(StrEnum):

@@ -412,13 +412,22 @@ live:
 # missing. The warehouse and the annotator's ServiceAccount's `writer` grant on it, there and nowhere else, are the
 # lakehouse's administrator's to declare: the release declares nothing in the lakehouse (docs/DEPLOY.md § What the
 # workbench needs from a lakehouse). A publish is written in
-# batches of at most `batchBytes` of Arrow body each (the catalog refuses a body over 256 MiB; each batch is held whole
-# in the annotator and the catalog while written), and `keyLifetimeSeconds` is how long the lakehouse keeps a write's
+# batches of at most `batchBytes` of Arrow body each, 16 MiB at the most (a batch is held whole in the annotator, whose
+# memory budget reserves for one of that size, and in the catalog while written), and `keyLifetimeSeconds` is how long the lakehouse keeps a write's
 # `Idempotency-Key` (its `LANCE_IDEMPOTENCY_LIFETIME_SECONDS`), past which a batch is judged by reading the table.
 publish:
   warehouse: annotations
   batchBytes: 16777216
   keyLifetimeSeconds: 86400
+
+# The annotator writes publishes and exports in the background, its PostgreSQL their queue: each replica writes at most
+# `concurrency` at once, of either kind, and its memory budget reserves 192 MiB for each (below). `leaseSeconds` is how long
+# the work of a replica that died waits before another takes it up (at least 240), and `redriveSeconds` how often each
+# replica looks for such work.
+runs:
+  concurrency: 2
+  leaseSeconds: 300
+  redriveSeconds: 30
 
 # The model endpoint assist asks, by the workbench's model protocol (docs/model-protocol.md, ADR 0023 and 0030). The
 # workbench deploys no model: it is given an address and calls it. No `url`: this release has no assist, and says so.
@@ -455,8 +464,9 @@ exports:
   grants: []
 
 # The annotator divides its limit as the viewer does (`workbench.media.memory`): its baseline, its answers (192 MiB),
-# the datasets held open for people (256 MiB), 16 MiB for each publish and export run's own session (64 MiB at two of
-# each), and the rest, divided by 7/4, its sources' caches: (2048 - 320 - 192 - 256 - 64) x 4/7 = 694 MiB, 347 each of two.
+# the datasets held open for people (256 MiB), 192 MiB for each publish or export it writes at once (`runs`: 384
+# MiB at two), and the rest, divided by 7/4, its sources' caches: (2048 - 320 - 192 - 256 - 384) x 4/7 = 512 MiB, 256 each
+# of two.
 resources:
   requests: { cpu: 100m, memory: 512Mi }
   limits: { cpu: "1", memory: 2048Mi }

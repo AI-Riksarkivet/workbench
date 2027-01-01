@@ -73,13 +73,14 @@ class _Door:
         """Wait for the publish runs this app's door started to end."""
         portal = self.client.portal
         assert portal is not None, "the client runs no app"
-        portal.call(self._app.state.publish_runner.idle)
+        portal.call(self._app.state.runner.idle)
 
     def publish_run(self, project_id: str) -> None:
         """Run the project's publish as a replica that took it up would, to its end."""
         portal = self.client.portal
         assert portal is not None, "the client runs no app"
-        portal.call(self._app.state.publish_runner.run, project_id)
+        portal.call(self._app.state.runner.spawn_publish, project_id)
+        portal.call(self._app.state.runner.idle)
 
     def project(self, project_id: str = "p1") -> AnnotationProject | None:
         return self.store(lambda s: s.get_project(project_id))

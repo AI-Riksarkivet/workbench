@@ -432,7 +432,8 @@ export function removeExportTarget({
 	);
 }
 
-/** Export the project's accepted labels to one of its targets; answers the rows written and where. */
+/** Start an export of the project's accepted labels to one of its targets. The answer is its record as it starts: it is
+ *  written in the background, and the project's read says how far it came. */
 export function exportToTarget({
 	projectId,
 	targetId,
@@ -447,7 +448,7 @@ export function exportToTarget({
 	);
 }
 
-/** Resume an export that failed or stopped, from where its table stands. */
+/** Have a failed export go on, in the background, from where it stopped. */
 export function resumeExport({
 	projectId,
 	exportId,

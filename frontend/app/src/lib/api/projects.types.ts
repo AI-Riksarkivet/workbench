@@ -87,20 +87,24 @@ const ExportTargetSchema = v.object({
 /** One export to a target: where it writes, and how far it got. */
 export const ProjectExportSchema = v.object({
 	export_id: v.string(),
-	target_id: v.string(),
 	kind: ExportKindSchema,
 	location: v.string(),
 	uri: v.string(),
 	exported_at: v.string(),
 	started_by: v.string(),
+	/** Who last had it go on after it failed. */
+	resumed_by: v.nullable(v.string()),
 	state: v.picklist(['writing', 'written', 'failed']),
-	rows: v.nullish(v.number()),
-	batches: v.optional(v.array(v.object({ version: v.nullish(v.number()) })), []),
-	version: v.nullish(v.number()),
-	error: v.nullish(v.string()),
-	finished_at: v.nullish(v.string()),
-	/** Until when the run writing it holds it; a `writing` export past this was left by a run that stopped. */
-	lease_until: v.nullish(v.string()),
+	/** How many items the project held when it started, and how many of them it has read. */
+	items: v.nullable(v.number()),
+	items_read: v.number(),
+	/** How many batches it is written in, 0 until every item was read, and how many are. */
+	batches: v.number(),
+	batches_written: v.number(),
+	rows: v.nullable(v.number()),
+	error: v.nullable(v.string()),
+	/** Whether a failed export may go on from where it stopped; where not, a new one takes its place. */
+	resumable: v.boolean(),
 });
 export type ProjectExport = v.InferOutput<typeof ProjectExportSchema>;
 
@@ -270,7 +274,6 @@ export const ProjectSchema = v.object({
 	pending_writes: v.nullish(PublishWritesSchema),
 	abandoned_publishes: v.optional(v.array(AbandonedPublishSchema), []),
 	export_targets: v.optional(v.array(ExportTargetSchema), []),
-	exports: v.optional(v.array(ProjectExportSchema), []),
 	/** The model that judges the project's submissions, as the deployment's model endpoint names it; empty: none. */
 	judge_model: v.optional(v.string(), ''),
 	/** How the project's queue is ordered (ADR 0034): by its sampling model's doubt (`least_sure`), by how unlike the
@@ -346,6 +349,8 @@ export const ProjectDetailSchema = v.object({
 	/** The kept names of everyone the project names: who set its automatic acceptance, published it, picked a replica. */
 	people: PeopleSchema,
 	exports: ExportReachSchema,
+	/** The project's last five exports, oldest first, each as far as it has come. */
+	recent_exports: v.array(ProjectExportSchema),
 	/** Why this deployment has nowhere to publish to, in the annotator's words; null where it has. */
 	nowhere_to_publish: v.nullish(v.string(), null),
 });

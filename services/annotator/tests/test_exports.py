@@ -7,13 +7,16 @@ The project's state is rows in a PostgreSQL database of the test's own; nothing 
 
 from __future__ import annotations
 
+import asyncio
 import re
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import lance
 import numpy as np
@@ -23,17 +26,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from annotator.api.security import current_subject
 from annotator.api.v1.endpoints.exports import router as exports_router
 from annotator.api.v1.endpoints.projects import router as projects_router
 from annotator.core.config import get_annotator_settings
 from annotator.projects import export_store
-from annotator.projects import exports as export_runs
 from annotator.projects.issued import IssuedProposal, answered
 from annotator.projects.label_format import FORMAT_VERSION_KEY, LABEL_FORMAT_VERSION
 from annotator.projects.models import AnnotationProject, Draft, ExportState, Link, ProjectExport, ProjectState, Shape, Task
-from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA, build_plan
+from annotator.projects.publish import PUBLISHED_LABELS_SCHEMA
+from annotator.projects.runner import Runner
 from annotator.state.store import AnnotatorStore, StatementCancelled
 from tests.identity import ServiceAccountIssuer
+from tests.published import planned
 from tests.rustfs import REGION, STORE_AUDIENCE, RustfsServer, rustfs_binary, training_script_load
 from tests.telemetry_sinks import MemorySinks
 from workbench.exceptions import ServiceUnavailableError
@@ -142,11 +147,39 @@ def _project(client: TestClient, store: AnnotatorStore, project_id: str) -> Anno
     return project
 
 
-def _lease(client: TestClient, store: AnnotatorStore, project_id: str) -> datetime:
-    """Until when the run holding the project's last export holds it, on the store's record."""
-    until = _project(client, store, project_id).exports[-1].lease_until
-    assert until is not None, "no run holds the export"
-    return until
+def _exports(client: TestClient, store: AnnotatorStore, project_id: str) -> list[ProjectExport]:
+    portal = client.portal
+    assert portal is not None
+    return portal.call(store.exports_of, project_id)
+
+
+def _ended(client: TestClient, answer: Any) -> dict[str, Any]:
+    """The export whose door answered ``answer``, as the project's read says it once the run that took it up ended."""
+    assert answer.status_code == 202, answer.text
+    portal = client.portal
+    assert portal is not None
+    portal.call(cast("FastAPI", client.app).state.runner.idle)
+    project = client.get("/".join(answer.url.path.split("/")[:3])).json()
+    return next(export for export in project["recent_exports"] if export["export_id"] == answer.json()["export_id"])
+
+
+def _another_runner(client: TestClient, store: AnnotatorStore, *, lease: int = LEASE, heartbeat: float | None = None) -> Runner:
+    """Another replica's runner over the same database."""
+    return Runner(store, None, lease_seconds=lease, redrive_seconds=3600, concurrency=2, heartbeat_seconds=heartbeat)
+
+
+def _lease(store: AnnotatorStore, client: TestClient, export_id: str) -> datetime:
+    """Until when the run holding the export holds it, on the store's record."""
+
+    async def read() -> datetime:
+        async with store._transaction() as conn:
+            row = await (await conn.execute("SELECT lease_until FROM exports WHERE export_id = %s", (export_id,))).fetchone()
+        assert row is not None and row[0] is not None, "no run holds the export"
+        return row[0]
+
+    portal = client.portal
+    assert portal is not None
+    return portal.call(read)
 
 
 def _every_connection(client: TestClient, store: AnnotatorStore) -> list[Any]:
@@ -161,8 +194,8 @@ def _publish_rows(client: TestClient, store: AnnotatorStore, project_id: str) ->
     portal = client.portal
     assert portal is not None
     project = _project(client, store, project_id)
-    material = portal.call(store.publish_material, project_id)
-    plan = build_plan(project, material, publish_id="0" * 32, published_at=datetime.now(UTC))
+    items = [item.read() for item in portal.call(lambda: store.publish_part(project_id, "", inclusive=True, budget=1 << 20))]
+    plan = planned(project, items, publish_id="0" * 32, published_at=datetime.now(UTC))
     return _without_publish(pa.Table.from_pylist(plan.rows, schema=PUBLISHED_LABELS_SCHEMA).to_pylist())
 
 
@@ -187,8 +220,8 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
 
     answer = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
 
-    assert answer.status_code == 201, answer.text
-    export = answer.json()
+    assert (answer.json()["state"], answer.json()["batches"]) == (ExportState.WRITING, 0), "the door waited for the export to be written"
+    export = _ended(client, answer)
     assert (export["state"], export["rows"]) == (ExportState.WRITTEN, 4)
     assert re.fullmatch(rf"{re.escape(GRANTED)}/[a-z0-9-]{{1,48}}_{export['export_id'][:12]}\.lance", export["uri"]), export["uri"]
     table = lance.dataset(export["uri"], storage_options=rustfs.root_storage_options()).to_table()
@@ -205,28 +238,22 @@ def test_a_lance_export_writes_the_rows_a_lakehouse_publish_writes_under_its_tar
 
 
 def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
-    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
+    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A batch Lance committed whose answer was lost: the run fails after the write, and the resume finds the table holding
-    the batch's end, records it, and writes on from there. The resumed run's write is held until the lease its claim set
-    has run out on the store's record and a later one stands there, so it ends written only because it renewed its
-    lease while the store took its time."""
+    """A batch Lance committed whose answer was lost: the run fails after the write, saying so on the export's record, and the
+    resume finds the table as that batch left it, records it, and writes on from there. It is another person's who has it go
+    on, and theirs from then on."""
     client, store = exports
     project_id = _frozen(client, store)
     target_id = _target(client, project_id, "lance", GRANTED)
     monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
-    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
     get_annotator_settings.cache_clear()
     sinks = MemorySinks()
     written = export_store.ExportSession.write
     calls: list[int] = []
-    resumed_writing, store_answers = threading.Event(), threading.Event()
 
-    def lost_after_the_second(self: export_store.ExportSession, table: pa.Table, uri: str, *, create: bool) -> int:
-        if len(calls) == 2:
-            resumed_writing.set()
-            assert store_answers.wait(60)
-        version = written(self, table, uri, create=create)
+    def lost_after_the_second(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        version = written(self, table, uri, batch=batch)
         calls.append(version)
         if len(calls) == 2:
             raise OSError("connection reset after the commit")
@@ -234,162 +261,338 @@ def test_a_resumed_export_whose_batch_landed_unanswered_writes_no_row_twice(
 
     monkeypatch.setattr(export_store.ExportSession, "write", lost_after_the_second)
     with sinks.of_this_process():
-        failed = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
-    assert failed.status_code == 503
+        failed = _ended(client, client.post(f"/projects/{project_id}/export-targets/{target_id}/exports"))
+    caplog.clear()
     assert {labels["outcome"]: runs for labels, runs in sinks.points("workbench.exports") if runs} == {"failed": 1}
-    assert [(span.name, dict(span.attributes or {})["workbench.run.outcome"]) for span in sinks.finished_spans() if span.parent is None] == [
-        ("export", "failed")
-    ]
-    record = _project(client, store, project_id).exports[-1]
-    assert (record.state, record.batches_written) == (ExportState.FAILED, 1)
+    assert [dict(span.attributes or {})["workbench.run.outcome"] for span in sinks.finished_spans() if span.name == "export"] == ["failed"]
+    assert (failed["state"], failed["error"], failed["resumable"]) == (
+        ExportState.FAILED,
+        "Something went wrong in the workbench. If it happens again, tell whoever runs it. Resume goes on from where it stopped.",
+        True,
+    )
+    assert (failed["batches"], failed["batches_written"]) == (3, 1)
 
-    answers: dict[str, Any] = {}
-    resuming = threading.Thread(target=lambda: answers.update(resumed=client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")))
-    resuming.start()
-    assert resumed_writing.wait(30)
-    held = _lease(client, store, project_id)
-    # The store answers once the lease read here has run out and a later one stands; a run that renews nothing is
-    # answered a lease later, and is fenced.
-    while not (datetime.now(UTC) > held and (_lease(client, store, project_id) > held or datetime.now(UTC) > held + timedelta(seconds=LEASE))):
-        time.sleep(0.05)
-    store_answers.set()
-    resuming.join(60)
+    cast("FastAPI", client.app).dependency_overrides[current_subject] = lambda: "noor"
+    with caplog.at_level("INFO", logger="workbench.audit"):
+        resumed = _ended(client, client.post(f"/projects/{project_id}/exports/{failed['export_id']}/resume"))
 
-    resumed = answers["resumed"]
-    assert resumed.status_code == 200, resumed.text
-    assert (resumed.json()["state"], len(calls)) == (ExportState.WRITTEN, 3)
-    table = lance.dataset(record.uri, storage_options=rustfs.root_storage_options()).to_table()
+    assert (resumed["state"], resumed["error"], len(calls)) == (ExportState.WRITTEN, None, 3)
+    assert (resumed["started_by"], resumed["resumed_by"]) == (failed["started_by"], "noor")
+    trail = [(r.__dict__["audit.action"], r.__dict__["audit.subject"]) for r in caplog.records if r.name == "workbench.audit"]
+    assert trail == [("project.export_start", "noor"), ("project.export", "noor")], "the trail names another than who last started the export"
+    table = lance.dataset(failed["uri"], storage_options=rustfs.root_storage_options()).to_table()
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
 
 
-def test_an_export_whose_step_got_no_database_connection_says_to_resume_it_and_is_resumed(
-    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
+def test_a_batch_that_lands_after_it_was_given_up_beside_its_resend_leaves_no_export_marked_written(
+    exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every connection is held while the store takes a batch: the run cannot record it, and the person is told that the
-    export stopped, and when to resume it, since the run could not say on the record that it failed either."""
+    """Three batches of a row each: the second is given up unanswered, and lands just after the resumed run wrote it again.
+    The table then holds as many rows as it would with the third, which was never written."""
+    client, store = exports
+    project_id = _frozen(client, store)
+    monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
+    get_annotator_settings.cache_clear()
+    written = export_store.ExportSession.write
+    given_up: list[Callable[[], int]] = []
+    writes: list[int] = []
+
+    def late(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        writes.append(batch)
+        if writes == [0, 1]:
+            given_up.append(lambda: written(self, table, uri, batch=batch))
+            raise ServiceUnavailableError("The object store did not answer.")
+        version = written(self, table, uri, batch=batch)
+        if writes == [0, 1, 1]:
+            given_up[0]()
+        return version
+
+    monkeypatch.setattr(export_store.ExportSession, "write", late)
+    failed = _ended(client, client.post(f"/projects/{project_id}/export-targets/{_target(client, project_id, 'lance', GRANTED)}/exports"))
+    resumed = _ended(client, client.post(f"/projects/{project_id}/exports/{failed['export_id']}/resume"))
+
+    assert (failed["batches"], failed["resumable"], writes) == (3, True, [0, 1, 1])
+    assert (resumed["state"], resumed["error"], resumed["resumable"]) == (
+        ExportState.FAILED,
+        "What this export wrote was changed by something else. Export again to start a new one.",
+        False,
+    )
+
+
+def test_an_export_whose_place_is_no_longer_granted_offers_a_new_one_and_no_resume(
+    exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Begun, and taken up once the workbench was deployed again with another grant."""
     client, store = exports
     project_id = _frozen(client, store)
     target_id = _target(client, project_id, "lance", GRANTED)
-    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
+    portal = client.portal
+    assert portal is not None
+    portal.call(partial(store.begin_export, project_id, target_id=target_id, export_id="e" * 32, uri=f"{GRANTED}/vasa.lance", started_by="henry"))
+    monkeypatch.setenv("ANNOTATOR_EXPORT_GRANTS", '["s3://workbench-exports/elsewhere"]')
     get_annotator_settings.cache_clear()
+
+    runner = _another_runner(client, store)
+    portal.call(runner.sweep)
+    portal.call(runner.idle)
+
+    [ended] = _exports(client, store, project_id)
+    assert (ended.state, ended.error, ended.resumable) == (
+        ExportState.FAILED,
+        f"The workbench may not write to {GRANTED}. Choose a place under s3://workbench-exports/elsewhere. Export again to start a new one.",
+        False,
+    )
+
+
+def test_a_run_waiting_on_the_store_past_its_lease_keeps_the_export(
+    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store takes its time over a batch until the lease the run claimed has run out and a later one stands on the
+    record: another replica finds nothing to claim, and the run ends its export."""
+    client, store = exports
+    portal = client.portal
+    assert portal is not None
+    project_id = _frozen(client, store)
+    writing, answers = threading.Event(), threading.Event()
+    written = export_store.ExportSession.write
+
+    def slow(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        writing.set()
+        assert answers.wait(60)
+        return written(self, table, uri, batch=batch)
+
+    monkeypatch.setattr(export_store.ExportSession, "write", slow)
+    cast("FastAPI", client.app).state.runner = _another_runner(client, store)
+    started = client.post(f"/projects/{project_id}/export-targets/{_target(client, project_id, 'lance', GRANTED)}/exports")
+    export_id = started.json()["export_id"]
+    assert writing.wait(30)
+    first = _lease(store, client, export_id)
+    while not (datetime.now(UTC) > first and _lease(store, client, export_id) > first):
+        assert datetime.now(UTC) < first + timedelta(seconds=30), "the run renewed no lease while the store took its time"
+        time.sleep(0.05)
+    claimed_by_another = portal.call(_another_runner(client, store).sweep)
+    answers.set()
+
+    assert claimed_by_another == []
+    assert _ended(client, started)["state"] == ExportState.WRITTEN
+
+
+def test_an_export_whose_step_got_no_database_connection_is_taken_up_again_by_itself(
+    exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every connection is held while the store takes a batch: the run can neither record it nor say on the record that
+    it failed, nor give its lease back. The export stays one that is being written, and once the lease lapsed a sweep
+    finishes it, with no row twice."""
+    client, store = exports
+    project_id = _frozen(client, store)
     pool, held = store._pool, list[Any]()
     portal = client.portal
     assert portal is not None
     written = export_store.ExportSession.write
 
-    def every_connection_taken_meanwhile(self: export_store.ExportSession, table: pa.Table, uri: str, *, create: bool) -> int:
-        version = written(self, table, uri, create=create)
+    def every_connection_taken_meanwhile(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        version = written(self, table, uri, batch=batch)
         held.extend(_every_connection(client, store))
         monkeypatch.setattr(pool, "timeout", 0.05)
         return version
 
+    runner = _another_runner(client, store)
+    cast("FastAPI", client.app).state.runner = runner
     with monkeypatch.context() as patched:
         patched.setattr(export_store.ExportSession, "write", every_connection_taken_meanwhile)
-        stopped = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+        started = client.post(f"/projects/{project_id}/export-targets/{_target(client, project_id, 'lance', GRANTED)}/exports")
+        portal.call(runner.idle)
     monkeypatch.setattr(pool, "timeout", 30.0)
     for connection in held:
         portal.call(pool.putconn, connection)
-
-    assert (stopped.status_code, stopped.headers.get("retry-after")) == (503, str(LEASE)), stopped.text
-    record = _project(client, store, project_id).exports[-1]
-    assert stopped.json()["detail"] == (
-        f"export {record.export_id} stopped before its end, the annotator's database not having taken a step of it: "
-        f"resume it in {LEASE} s, once this run's hold on it has lapsed"
-    )
-    held_until = _lease(client, store, project_id)
-    while datetime.now(UTC) <= held_until:
+    [stopped] = _exports(client, store, project_id)
+    until = _lease(store, client, stopped.export_id)
+    while datetime.now(UTC) <= until:
         time.sleep(0.05)
-    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
-    assert (resumed.status_code, resumed.json()["state"]) == (200, ExportState.WRITTEN), resumed.text
-    table = lance.dataset(record.uri, storage_options=rustfs.root_storage_options()).to_table()
+
+    taken_up = portal.call(runner.sweep)
+
+    assert (stopped.state, stopped.batches_written) == (ExportState.WRITING, 0)
+    assert taken_up == [stopped.export_id]
+    assert _ended(client, started)["state"] == ExportState.WRITTEN
+    table = lance.dataset(stopped.uri, storage_options=rustfs.root_storage_options()).to_table()
     assert _without_publish(table.to_pylist()) == _publish_rows(client, store, project_id)
 
 
 def test_an_export_whose_last_step_the_database_cancelled_says_so_on_its_record_and_is_resumed(
     exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every row is written when the step marking the export written is cancelled: neither the answer nor the record says that
-    nothing was changed, and the export can be resumed at once."""
+    """Every row is written when the step marking the export written is cancelled: the record does not say that nothing was
+    changed, and the export can be resumed at once."""
     client, store = exports
     project_id = _frozen(client, store)
-    target_id = _target(client, project_id, "lance", GRANTED)
-    end = export_runs._end
+    change_export = store.change_export
 
-    def cancelled_once(export: ProjectExport, now: datetime, state: ExportState, **said: Any) -> None:
-        if state is ExportState.WRITTEN:
-            raise StatementCancelled("the annotator's database stopped this request. Nothing was changed; try again.")
-        end(export, now, state, **said)
+    async def cancelled_at_the_end(export_id: str, owner: str, change: Any, *, wrote: bool = False) -> ProjectExport:
+        def judged(export: ProjectExport, now: datetime) -> None:
+            change(export, now)
+            if export.state is ExportState.WRITTEN:
+                raise StatementCancelled("the annotator's database stopped this request. Nothing was changed; try again.")
+
+        return await change_export(export_id, owner, judged, wrote=wrote)
 
     with monkeypatch.context() as patched:
-        patched.setattr(export_runs, "_end", cancelled_once)
-        stopped = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+        patched.setattr(store, "change_export", cancelled_at_the_end)
+        stopped = _ended(client, client.post(f"/projects/{project_id}/export-targets/{_target(client, project_id, 'lance', GRANTED)}/exports"))
 
-    record = _project(client, store, project_id).exports[-1]
-    said = "stopped before its end, the annotator's database not having taken a step of it"
-    assert (stopped.status_code, stopped.json()["detail"]) == (503, f"export {record.export_id} {said}: resume it")
-    assert (record.state, record.error) == (ExportState.FAILED, said)
-    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
-    assert (resumed.status_code, resumed.json()["state"]) == (200, ExportState.WRITTEN), resumed.text
+    assert (stopped["state"], stopped["error"]) == (
+        ExportState.FAILED,
+        "The workbench's own database was too busy for a step of this export. Resume goes on from where it stopped.",
+    )
+    resumed = _ended(client, client.post(f"/projects/{project_id}/exports/{stopped['export_id']}/resume"))
+    assert resumed["state"] == ExportState.WRITTEN
 
 
-def test_a_run_whose_lease_lapsed_mid_write_and_the_run_resuming_it_leave_no_export_marked_written(
+def test_a_run_whose_lease_lapsed_mid_write_and_the_run_that_took_over_leave_no_export_marked_written(
     exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run that cannot renew its lease stalls in its last batch; the export is resumed once the lease lapsed, and both
-    runs read the table at the batch's start and both append. Neither may mark the export written: the stalled run is
-    fenced, and the resumed one finds more rows than the export planned."""
+    """A run that renews no lease stalls in its last batch; another replica takes the export up once the lease lapsed, and
+    both find the table as the batch before left it and both append. Neither may mark the export written: the stalled run is
+    fenced, and the other's lands a version too late, which no later run can mend."""
     client, store = exports
     project_id = _frozen(client, store)
     target_id = _target(client, project_id, "lance", GRANTED)
     monkeypatch.setenv("ANNOTATOR_PUBLISH_BATCH_BYTES", "1")
-    monkeypatch.setenv("ANNOTATOR_EXPORT_LEASE_SECONDS", str(LEASE))
     get_annotator_settings.cache_clear()
-    owners: list[str] = []
-    renew = AnnotatorStore.renew_export
-
-    async def first_run_cannot_renew(self: AnnotatorStore, project_id: str, export_id: str, owner: str, lease_seconds: int) -> ProjectExport:
-        owners.append(owner) if owner not in owners else None
-        if owner == owners[0]:
-            raise ServiceUnavailableError("the database did not answer")
-        return await renew(self, project_id, export_id, owner, lease_seconds)
-
+    portal = client.portal
+    assert portal is not None
     sessions: list[int] = []
-    stalled_waiting, resumed_reading, stalled_wrote = threading.Event(), threading.Event(), threading.Event()
+    stalled_waiting, other_reading, stalled_wrote = threading.Event(), threading.Event(), threading.Event()
     written = export_store.ExportSession.write
 
-    def interleaved(self: export_store.ExportSession, table: pa.Table, uri: str, *, create: bool) -> int:
+    def interleaved(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
         sessions.append(id(self)) if id(self) not in sessions else None
-        held = self.table_rows(uri)
-        if id(self) == sessions[0] and held is not None and held[1] == 2:
+        if id(self) == sessions[0] and batch == 2:
             stalled_waiting.set()
-            assert resumed_reading.wait(30)
-            version = written(self, table, uri, create=create)
+            assert other_reading.wait(30)
+            version = written(self, table, uri, batch=batch)
             stalled_wrote.set()
             return version
         if id(self) != sessions[0]:
-            resumed_reading.set()
+            other_reading.set()
             assert stalled_wrote.wait(30)
-        return written(self, table, uri, create=create)
+        return written(self, table, uri, batch=batch)
 
-    monkeypatch.setattr(AnnotatorStore, "renew_export", first_run_cannot_renew)
     monkeypatch.setattr(export_store.ExportSession, "write", interleaved)
-    answers: dict[str, Any] = {}
-    stalled = threading.Thread(target=lambda: answers.update(stalled=client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")))
-    stalled.start()
+    # The stalled run stands for a process that stopped renewing: its heartbeat never beats within the test.
+    stalled, other = _another_runner(client, store, heartbeat=3600), _another_runner(client, store, lease=300)
+    cast("FastAPI", client.app).state.runner = stalled
+    started = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+    export_id = started.json()["export_id"]
     assert stalled_waiting.wait(30)
-    # The stalled run renews nothing, so its lease on the record is the one it took: resumed once that has run out.
-    held = _lease(client, store, project_id)
-    while datetime.now(UTC) <= held:
+    held_while_live = portal.call(other.sweep)
+    until = _lease(store, client, export_id)
+    while datetime.now(UTC) <= until:
         time.sleep(0.05)
-    record = _project(client, store, project_id).exports[-1]
 
-    resumed = client.post(f"/projects/{project_id}/exports/{record.export_id}/resume")
-    stalled.join(30)
+    taken_over = portal.call(other.sweep)
+    portal.call(other.idle)
+    kept = _ended(client, started)
 
-    assert (answers["stalled"].status_code, resumed.status_code) == (409, 409), (answers["stalled"].text, resumed.text)
-    kept = _project(client, store, project_id).exports[-1]
-    assert kept.state is ExportState.FAILED
-    assert kept.error is not None and "holds 4 rows, not the 3 this export planned" in kept.error
+    assert (held_while_live, taken_over) == ([], [export_id])
+    assert kept["state"] == ExportState.FAILED
+    assert kept["error"] == "What this export wrote was changed by something else. Export again to start a new one."
+    refused = client.post(f"/projects/{project_id}/exports/{export_id}/resume")
+    assert (refused.status_code, refused.json()["detail"]) == (409, kept["error"]), refused.text
+
+
+def test_one_export_at_a_time_is_written_to_a_place_and_the_project_read_shows_its_last_five(
+    exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second click while the first export is being written starts no second one, nor does a resume of an older one to
+    the same place; a target elsewhere is exported to meanwhile. The read answers what the Publish screen shows, and no
+    batch's digest."""
+    client, store = exports
+    project_id = _frozen(client, store)
+    target_id, other_id = _target(client, project_id, "lance", GRANTED), _target(client, project_id, "huggingface", GRANTED)
+    to = f"/projects/{project_id}/export-targets/{target_id}/exports"
+    answers = threading.Event()
+    written = export_store.ExportSession.write
+
+    def fails(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        raise ServiceUnavailableError("The object store did not answer.")
+
+    def slow(self: export_store.ExportSession, table: pa.Table, uri: str, *, batch: int) -> int:
+        assert answers.wait(60)
+        return written(self, table, uri, batch=batch)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(export_store.ExportSession, "write", fails)
+        failed = _ended(client, client.post(to))
+    monkeypatch.setattr(export_store.ExportSession, "write", slow)
+
+    first = client.post(to)
+    second, resumed, elsewhere = (
+        client.post(to),
+        client.post(f"/projects/{project_id}/exports/{failed['export_id']}/resume"),
+        client.post(f"/projects/{project_id}/export-targets/{other_id}/exports"),
+    )
+    answers.set()
+
+    assert failed["error"] == "The object store did not answer. Resume goes on from where it stopped."
+    said = "An export to this place is being written now. Wait until it ends, then export again."
+    assert [(a.status_code, a.json().get("detail")) for a in (first, second, resumed, elsewhere)] == [(202, None), (409, said), (409, said), (202, None)]
+    _ended(client, elsewhere)
+    later = [_ended(client, client.post(to))["export_id"] for _ in range(3)]
+    shown = client.get(f"/projects/{project_id}").json()["recent_exports"]
+    assert [export["export_id"] for export in shown] == [first.json()["export_id"], elsewhere.json()["export_id"], *later]
+    assert shown[-1] == {
+        "export_id": later[-1],
+        "kind": "lance",
+        "location": GRANTED,
+        "uri": f"{GRANTED}/vasa_{later[-1][:12]}.lance",
+        "state": "written",
+        "exported_at": shown[-1]["exported_at"],
+        "started_by": shown[-1]["started_by"],
+        "resumed_by": None,
+        "items": 3,
+        "items_read": 0,
+        "batches": 1,
+        "batches_written": 1,
+        "rows": 3,
+        "error": None,
+        "resumable": True,
+    }
+    again = client.post(f"/projects/{project_id}/exports/{later[-1]}/resume")
+    assert (again.status_code, again.json()["detail"]) == (409, "This export was written to its end already.")
+
+
+def test_an_export_to_a_store_that_never_answers_ends_and_its_record_says_so_without_the_address(
+    exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch, rustfs: RustfsServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The store takes every connection and answers none, as one behind a broken network does; only its STS answers. Each
+    request is given up after its bound, shortened here, and the address is in the log alone."""
+    client, store = exports
+    project_id = _frozen(client, store)
+    target_id = _target(client, project_id, "lance", GRANTED)
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(64)
+        address = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        monkeypatch.setenv("ANNOTATOR_EXPORT_STORE_URL", address)
+        monkeypatch.setenv("ANNOTATOR_EXPORT_STORE_STS_URL", rustfs.url)
+        get_annotator_settings.cache_clear()
+        monkeypatch.setattr(export_store, "_REQUEST_TIMEOUT_S", 0.1)
+
+        started = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+        runner = cast("FastAPI", client.app).state.runner
+
+        async def ends_within(seconds: float) -> bool:
+            # Waited beside it and not cancelled: a run told to stop waits for the very write that hangs.
+            ended, _ = await asyncio.wait({asyncio.ensure_future(runner.idle())}, timeout=seconds)
+            return bool(ended)
+
+        assert client.portal is not None
+        assert client.portal.call(ends_within, 60), "the run still waits for a store that never answers"
+
+    ended = _ended(client, started)
+    assert (ended["state"], ended["error"]) == (ExportState.FAILED, "The object store did not answer. Resume goes on from where it stopped.")
+    assert address in caplog.text, "the log does not say which store did not answer"
 
 
 def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:
@@ -401,8 +604,7 @@ def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tup
 
     answer = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
 
-    assert answer.status_code == 201, answer.text
-    folder = answer.json()["uri"]
+    folder = _ended(client, answer)["uri"]
     bucket, _, key = folder.removeprefix("s3://").partition("/")
     card = rustfs.root_client().get_object(Bucket=bucket, Key=f"{key}/README.md")["Body"].read().decode()
     call = f'load_dataset("lance", data_files={{"train": "{folder}/data/train.lance/**"}}, split="train", streaming=True)'
@@ -421,7 +623,7 @@ def test_a_hugging_face_export_loads_with_datasets_as_its_card_says(exports: tup
 
 def test_an_export_the_workbench_may_not_make_is_refused_in_plain_words(exports: tuple[TestClient, AnnotatorStore], rustfs: RustfsServer) -> None:
     """Outside the deployment's grant, refused when it is named; inside it but not granted by the store, the store's
-    AccessDenied answered in the same words, and nothing written; of a project whose items are not all terminal,
+    AccessDenied on the export's record in the same words, and nothing written; of a project whose items are not all terminal,
     refused as its publish is, before any export is recorded."""
     client, store = exports
     project_id = _frozen(client, store)
@@ -435,20 +637,21 @@ def test_an_export_the_workbench_may_not_make_is_refused_in_plain_words(exports:
 
     outside = client.post(f"/projects/{project_id}/export-targets", json={"kind": "lance", "location": "s3://workbench-exports/elsewhere"})
     target_id = _target(client, project_id, "huggingface", NOT_GRANTED_BY_THE_STORE)
-    refused = client.post(f"/projects/{project_id}/export-targets/{target_id}/exports")
+    refused = _ended(client, client.post(f"/projects/{project_id}/export-targets/{target_id}/exports"))
 
     assert outside.status_code == 403
     assert outside.json()["detail"] == (
-        f"the workbench was not granted s3://workbench-exports/elsewhere: this deployment may export under {GRANTED} and {NOT_GRANTED_BY_THE_STORE} only"
+        f"The workbench may not write to s3://workbench-exports/elsewhere. Choose a place under {GRANTED} or {NOT_GRANTED_BY_THE_STORE}."
     )
-    assert refused.status_code == 403
-    assert refused.json()["detail"].startswith(f"the workbench was not granted {NOT_GRANTED_BY_THE_STORE}: the store refused")
+    assert refused["state"] == ExportState.FAILED
+    assert refused["error"] == (
+        f"The workbench may not write to {NOT_GRANTED_BY_THE_STORE}. Ask whoever runs the object store to allow it. Resume goes on from where it stopped."
+    )
     assert rustfs.root_client().list_objects_v2(Bucket="not-granted").get("KeyCount") == 0
-    assert _project(client, store, project_id).exports[-1].state is ExportState.FAILED
-    assert (early.status_code, early.json()["detail"]) == (409, "every item must be accepted or skipped before the project is exported: 2 of 3 are")
-    assert _project(client, store, unsettled).exports == []
-    assert (hollow.status_code, hollow.json()["detail"]) == (409, "the project has no items to export")
-    assert _project(client, store, empty.project_id).exports == []
+    assert (early.status_code, early.json()["detail"]) == (409, "Every item must be accepted or skipped before the project is exported. 2 of 3 are.")
+    assert _exports(client, store, unsettled) == []
+    assert (hollow.status_code, hollow.json()["detail"]) == (409, "The project has no items to export.")
+    assert _exports(client, store, empty.project_id) == []
 
 
 def test_the_project_read_says_whether_this_deployment_exports_and_where(exports: tuple[TestClient, AnnotatorStore], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -470,6 +673,12 @@ def test_the_project_read_says_whether_this_deployment_exports_and_where(exports
 
     assert with_store == {"store": True, "grants": [GRANTED, NOT_GRANTED_BY_THE_STORE]}
     assert ungranted == {"store": True, "grants": []}
-    assert (nowhere.status_code, nowhere.json()["detail"]) == (403, f"the workbench was not granted {GRANTED}: this deployment may export nowhere")
+    assert (nowhere.status_code, nowhere.json()["detail"]) == (
+        403,
+        f"The workbench may not write to {GRANTED}. Whoever runs the workbench can grant it a place to export to.",
+    )
     assert without == {"store": False, "grants": []}
-    assert (refused.status_code, refused.json()["detail"]) == (409, "this deployment has no object store to export to")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "This deployment has no object store to export to. Whoever runs the workbench can give it one.",
+    )
