@@ -175,7 +175,7 @@
 	}: {
 		projectId: string;
 		permissions: readonly string[];
-		me: string | null;
+		me: string;
 		/** The project's sampling strategy: whether the grid lists in its order and shows each item's reason. */
 		sampling?: SamplingStrategy;
 		/** The project's classes: which a grid labels, and which are labelled on the canvas. */
@@ -1277,6 +1277,7 @@
 			.join('; ');
 	}
 	const keysSaid = 'grid-keys';
+	const listName = $derived(query.pass === 'review' ? 'Items to review' : 'Items to label');
 
 	// HOW THE GRID WORKS, on the screen the first time and put away for good by the person; the Help button brings it
 	// back. The words a screen reader is given stay the grid's description either way.
@@ -1494,13 +1495,14 @@
 				<div><AllShortcuts /></div>
 			{:else}
 				<p class="pr-8" data-testid="grid-no-labels">
-					The grid labels an item whole, with a class drawn as a tag, and this project has none.
-					{split.canvas.length > 0
-						? 'Open an item to label it on the canvas.'
-						: 'Its labels are defined under Settings.'}
+					{query.pass === 'review'
+						? 'Open an item to look at it on the canvas, or select several to accept them or send them back together.'
+						: split.canvas.length > 0
+							? 'Open an item to label it on the canvas, or select several to submit them together.'
+							: 'This project has no labels yet. They are defined under Settings.'}
 				</p>
 			{/if}
-			{#if split.canvas.length > 0}
+			{#if labels.length > 0 && split.canvas.length > 0}
 				<p class="text-muted-foreground text-xs" data-testid="grid-canvas-classes">
 					Labelled on the canvas, one item at a time: {split.canvas
 						.map((c) => `${c.name} (${c.why})`)
@@ -1846,7 +1848,7 @@
 		<div
 			role="group"
 			tabindex="-1"
-			aria-label="Items to label"
+			aria-label={listName}
 			class="outline-none"
 			bind:this={inPlace}
 			{@attach holds}
@@ -1871,7 +1873,7 @@
 		<div
 			role="grid"
 			tabindex="-1"
-			aria-label="Items to label"
+			aria-label={listName}
 			aria-multiselectable="true"
 			aria-rowcount={rows.length}
 			aria-colcount={columns}

@@ -53,6 +53,10 @@ test('Home offers a reviewer the work waiting for their review, and a manager a 
 }) => {
 	await signIn(context, person('Reviewer'));
 	await page.goto('/');
+	// The rest are listed when asked for, and the keyboard goes on from the first of them.
+	await expect(waiting(page)).toHaveCount(6);
+	await page.getByRole('button', { name: /^Show all \d+ projects$/ }).press('Enter');
+	await expect(waiting(page).nth(6).getByRole('link').first()).toBeFocused();
 	await waiting(page)
 		.getByRole('link', { name: /^Review \d+ items?$/ })
 		.first()

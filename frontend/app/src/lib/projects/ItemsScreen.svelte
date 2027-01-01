@@ -5,20 +5,29 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { choosable, standing } from '#lib/labels/class-tree.ts';
+	import { ListChecks } from '@lucide/svelte';
+	import { standing } from '#lib/labels/class-tree.ts';
 	import type { Project, TaskListing } from '#lib/api/projects.types.ts';
 	import BrowsePanel from './BrowsePanel.svelte';
 	import DataManager from './DataManager.svelte';
 	import ItemViews from './ItemViews.svelte';
-	import { openingView, shownAs, viewAsked, viewsFor, type ItemView } from './item-views.ts';
+	import {
+		ITEM_VIEWS,
+		openingView,
+		shownAs,
+		viewAsked,
+		viewsFor,
+		type ItemView,
+	} from './item-views.ts';
 	import LabelGrid from './LabelGrid.svelte';
-	import { gridClasses } from './label-grid.ts';
 	import ListSkeleton from './ListSkeleton.svelte';
 	import { parseView, QUEUE_VIEW_KEY, type QueueView } from './queue-view.ts';
 	import ReviewPanel from './ReviewPanel.svelte';
+	import { pageActions } from '#lib/shell/page-actions.svelte.ts';
 
 	let {
 		project,
+		whole,
 		permissions,
 		me,
 		counted,
@@ -27,6 +36,8 @@
 		onchanged,
 	}: {
 		project: Project;
+		/** Whether some class labels a whole item, so the items to label open as the grid. */
+		whole: boolean;
 		permissions: readonly string[];
 		me: string | null;
 		/** The project's counts and each person's part; null until they are read. */
@@ -41,12 +52,12 @@
 	const projectId = $derived(project.project_id);
 	const classes = $derived(standing(project.ontology.classes));
 	const consensusN = $derived(project.consensus_n ?? 1);
-	/** Whether some class labels a whole item, which is what labeling many at once is. */
-	const whole = $derived(gridClasses(choosable(classes), new Map()).labels.length > 0);
 
 	const can = $derived({
-		labels: project.state === 'labeling' && permissions.includes('can_annotate'),
+		// Closing the labeling ends the sending of items; those unfinished are still labeled and reviewed.
+		labels: ['labeling', 'frozen'].includes(project.state) && permissions.includes('can_annotate'),
 		reviews: permissions.includes('can_review'),
+		annotates: permissions.includes('can_annotate'),
 	});
 	const waiting = $derived(counted?.waiting ?? null);
 	const counts = $derived<Partial<Record<ItemView, number>>>(
@@ -61,7 +72,12 @@
 				},
 	);
 
-	const asked = $derived(viewAsked(page.url.searchParams));
+	const offered = $derived(viewsFor(can));
+	/** The view the address names; one this reader is not offered (an old link's, a colleague's) is none. */
+	const asked = $derived.by((): ItemView | null => {
+		const named = viewAsked(page.url.searchParams);
+		return named !== null && offered.includes(named) ? named : null;
+	});
 	const opening = $derived(
 		unanswered
 			? 'items'
@@ -100,6 +116,25 @@
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
 		void goto(`?${address}`, { reset: false, replaceState });
 	}
+	/** How each view was last shown while this screen is open: a view come back to is shown so again. */
+	const chosen: Partial<Record<ItemView, QueueView>> = {};
+	function goTo(tab: ItemView): void {
+		const now = page.url.searchParams.get('as');
+		if (asked !== null && (now === 'list' || now === 'grid')) chosen[asked] = now;
+		const as = chosen[tab];
+		go(as === undefined ? { tab } : { tab, as });
+	}
+	// The command palette goes to the other views by the names they have here.
+	$effect(() =>
+		pageActions.offer(() =>
+			ITEM_VIEWS.filter(({ id }) => id !== asked && offered.includes(id)).map(({ id, title }) => ({
+				key: `items:${id}`,
+				title: id === 'items' ? 'All items' : title,
+				icon: ListChecks,
+				run: () => goTo(id),
+			})),
+		),
+	);
 	function showAs(next: QueueView): void {
 		if (asked === 'label' || asked === 'review') {
 			go({ tab: asked, as: next });
@@ -120,18 +155,11 @@
 	}
 </script>
 
-{#if asked === null}
+{#if asked === null || me === null}
 	<ListSkeleton said="Reading what waits for you…" />
 {:else}
 	<div class="flex min-w-0 flex-col gap-5">
-		<ItemViews
-			offered={viewsFor(can)}
-			view={asked}
-			{counts}
-			{as}
-			onview={(tab) => go({ tab })}
-			onas={showAs}
-		/>
+		<ItemViews {offered} view={asked} {counts} {as} onview={goTo} onas={showAs} />
 		{#if as === 'grid' && (asked === 'label' || asked === 'review')}
 			<!-- Each view's grid is its own: the items selected and the steps to undo belong to what it lists. -->
 			{#key asked}
@@ -149,7 +177,7 @@
 		{:else if asked === 'browse'}
 			<BrowsePanel bind:this={shown} {projectId} {permissions} {me} {classes} {consensusN} />
 		{:else if asked === 'review'}
-			<ReviewPanel bind:this={shown} {projectId} {permissions} {me} {consensusN} />
+			<ReviewPanel bind:this={shown} {projectId} {me} {consensusN} />
 		{:else}
 			{#key asked}
 				<DataManager
@@ -165,7 +193,7 @@
 					adjudications={project.adjudications ?? {}}
 					sampling={project.sampling}
 					view={as ?? 'list'}
-					toLabel={asked === 'label'}
+					openTo={asked === 'label' ? me : null}
 					{onchanged}
 				/>
 			{/key}

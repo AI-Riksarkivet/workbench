@@ -429,6 +429,16 @@ where they were last.
 _Lives in_: `/`; `#lib/home`; `GET /waiting`.
 _Avoid_: dashboard, inbox, start page
 
+**Data**:
+The menu's place for looking: every dataset the reader may open, searched and shown, never changed. Its page is Datasets.
+_Lives in_: `/datasets`; `#lib/nav-names.ts`.
+_Avoid_: Explore (the code's name for this half)
+
+**Work**:
+The menu's place for doing: the projects whose items are labeled, reviewed and published. Its page is Projects.
+_Lives in_: `/projects`; `#lib/nav-names.ts`.
+_Avoid_: Annotate (the code's name for this half)
+
 **Canvas**:
 The page where one task's item is labelled: a picture, a recording or film on one time line, or a text.
 _Lives in_: `/projects/[project]/tasks/[task]`; `#lib/canvas`.
@@ -467,7 +477,7 @@ _Avoid_: request changes and "Accept with my fixes" (both shown in the UI today;
 Writing a project's accepted work out of the workbench, once its labeling is closed, as a whole. Today the one target is a table in the
 lakehouse, written as the workbench's own client into `annotations$<organisation>` (the organisation's namespace of the
 deployment's publish warehouse, ADR 0038), a new table each time, in keyed batches; a Lance table on S3 and export files are wanted too. Its columns are
-`docs/PUBLISHED-LABELS.md`. Explore shows an item's published labels in the Player, and the datasets page
+`docs/PUBLISHED-LABELS.md`. A dataset's page shows an item's published labels in the Player, and the datasets page
 lists the tables publishes wrote under "Published labels", apart from the datasets.
 _Lives in_: `annotator.projects.lakehouse.PublishRunner`; the Publish tab; ADR 0013.
 _Avoid_: export (one of the targets), sync, promote

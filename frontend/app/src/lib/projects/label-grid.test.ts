@@ -226,12 +226,6 @@ describe('the grid’s view in the address', () => {
 			'me',
 			'state=in_review&not_submitter=me&sort=item&order=asc',
 		],
-		[
-			'with nobody signed in, the states open to anyone',
-			'label',
-			null,
-			'state=unassigned&state=claimed&state=changes_requested&sort=item&order=asc',
-		],
 	] as const)('%s', (_name, pass, me, expected) => {
 		expect(gridDoorParams({ ...DEFAULT_GRID, pass }, me).toString()).toBe(expected);
 	});

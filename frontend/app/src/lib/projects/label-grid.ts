@@ -493,18 +493,12 @@ export function writeGridQuery(query: GridQuery, base: Params): URLSearchParams 
 /** The annotator's listing parameters for the grid: the items open to ``me``'s labeling (their claims and the items
  *  nobody holds, `open_to`), or the work in review someone other than ``me`` submitted; in the strategy's order while
  *  the project ``samples`` and the person has not asked for item order. */
-export function gridDoorParams(
-	query: GridQuery,
-	me: string | null,
-	samples = false,
-): URLSearchParams {
+export function gridDoorParams(query: GridQuery, me: string, samples = false): URLSearchParams {
 	const out = new URLSearchParams();
 	if (query.pass === 'review') {
 		out.append('state', 'in_review');
-		if (me !== null) out.set('not_submitter', me);
-	} else if (me !== null) out.set('open_to', me);
-	else
-		for (const state of ['unassigned', 'claimed', 'changes_requested']) out.append('state', state);
+		out.set('not_submitter', me);
+	} else out.set('open_to', me);
 	if (query.dataset !== null) out.set('dataset', query.dataset);
 	if (query.label !== null) out.set('label', query.label);
 	out.set('sort', samples && query.queue === 'sampling' ? 'sampling' : 'item');

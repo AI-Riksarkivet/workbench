@@ -2,6 +2,7 @@
 	// What the reader opens the app on: what waits for them in their projects, each a press from its work, the publishes
 	// that run or failed, and where they were last in this browser. The counts are the annotator's alone, so where it does
 	// not answer this page says so, and the ways on stay.
+	import { tick } from 'svelte';
 	import { Database, FolderKanban, Inbox } from '@lucide/svelte';
 	import { Button } from '@ui-kit/core/button';
 	import { cardVariants } from '@ui-kit/core/card';
@@ -31,6 +32,14 @@
 	 *  last still in view under them. */
 	const FIRST = 6;
 	let every = $state(false);
+	let list = $state<HTMLUListElement>();
+	/** List them all, the focus going on to the first added, since the button that had it goes. */
+	async function showAll(): Promise<void> {
+		const next = list?.children.length ?? 0;
+		every = true;
+		await tick();
+		list?.children[next]?.querySelector('a')?.focus();
+	}
 
 	const ROW = 'flex items-center gap-3 px-4 py-2.5';
 	const NAME = 'truncate hover:underline';
@@ -126,7 +135,11 @@
 				</Empty.Root>
 			{:else}
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- every href here is `link`'s, which resolves it -->
-				<ul class={[cardVariants(), 'divide-border divide-y']} aria-label="Waiting for you">
+				<ul
+					bind:this={list}
+					class={[cardVariants(), 'divide-border divide-y']}
+					aria-label="Waiting for you"
+				>
 					{#each waiting.publishes as publish (publish.project_id)}
 						<li class={ROW}>
 							<a class={NAME} href={project(publish.project_id)}>{publish.name}</a>
@@ -160,7 +173,7 @@
 					{/each}
 				</ul>
 				{#if !every && waiting.projects.length > FIRST}
-					<Button variant="ghost" size="sm" class="self-start" onclick={() => (every = true)}>
+					<Button variant="ghost" size="sm" class="self-start" onclick={showAll}>
 						Show all {waiting.projects.length.toLocaleString()} projects
 					</Button>
 				{/if}

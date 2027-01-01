@@ -22,7 +22,7 @@ from psycopg import AsyncConnection, sql
 from pydantic import AwareDatetime, BaseModel, Field
 
 from annotator.judgement import Judgement
-from annotator.projects.models import SampleReason, SamplingStrategy, TaskState
+from annotator.projects.models import ProjectState, SampleReason, SamplingStrategy, TaskState
 from annotator.sampling import ItemSampling, Novelty, Sampling
 
 
@@ -632,6 +632,10 @@ class UnfinishedPublish(BaseModel):
     failed: bool
 
 
+#: The project states whose items still take labels and reviews: closing the labeling ends the sending of items, and what
+#: is unfinished then is what a publish waits for.
+_WORKED_STATES: Final = [ProjectState.LABELING, ProjectState.FROZEN]
+
 _NAME: Final = "coalesce(nullif(p.document ->> 'title', ''), p.document ->> 'slug')"
 
 
@@ -641,8 +645,9 @@ async def waiting_among(
     """What waits for ``reader`` in the projects they may label in, review in and publish, each None for every project."""
     opened = await (
         await conn.execute(
-            sql.SQL("SELECT p.project_id, {name}, p.tenant FROM projects p WHERE p.state = 'labeling' AND ({every} OR p.project_id = ANY({among}))").format(
+            sql.SQL("SELECT p.project_id, {name}, p.tenant FROM projects p WHERE p.state = ANY({states}) AND ({every} OR p.project_id = ANY({among}))").format(
                 name=sql.SQL(_NAME),
+                states=sql.Literal([str(state) for state in _WORKED_STATES]),
                 every=sql.Literal(labels is None or reviews is None),
                 among=sql.Literal(sorted({*(labels or ()), *(reviews or ())})),
             )

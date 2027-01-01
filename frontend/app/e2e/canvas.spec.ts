@@ -4009,7 +4009,7 @@ for (const item of [
 		await page.goto(item.task);
 		await expect(page.getByTestId('task-panel')).toBeVisible();
 
-		await page.getByRole('link', { name: 'Open in Explore' }).click();
+		await page.getByRole('link', { name: 'Open in its dataset' }).click();
 
 		await expect(page).toHaveURL(/\/datasets\/lake~acme%24letters\?/);
 		const params = new URL(page.url()).searchParams;
@@ -4041,7 +4041,7 @@ for (const item of [
 
 		const back = item.task.replace(/[?.]/g, (c) => `\\${c}`);
 		await expect(page).toHaveURL(new RegExp(`${back}$`));
-		await expect(page.getByRole('link', { name: 'Open in Explore' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Open in its dataset' })).toBeVisible();
 	});
 }
 
@@ -4051,7 +4051,7 @@ test('the way back to a task leaves the dataset page and its address once anothe
 }) => {
 	await as(context, 'Annotator');
 	await openItem(page);
-	await page.getByRole('link', { name: 'Open in Explore' }).click();
+	await page.getByRole('link', { name: 'Open in its dataset' }).click();
 	await expect(page.getByRole('link', { name: 'Back to the task' })).toBeVisible();
 
 	await page
@@ -4086,7 +4086,7 @@ test('a person who may label a task but whom the viewer refuses its dataset is o
 		)
 		.toBe(true);
 	await expect(page.getByTestId('task-panel')).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Open in Explore' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Open in its dataset' })).toHaveCount(0);
 	await expect(page.getByTestId('task-dataset')).toHaveCount(0);
 });
 
@@ -4334,7 +4334,7 @@ test('a reviewer walks the judge’s order: reads what it flagged, finds the fla
 	context,
 }) => {
 	await as(context, 'Reviewer');
-	// The Review tab asks the judge about the items it had not read; the pass starts at the first flagged one.
+	// To review asks the judge about the items it had not read; the pass starts at the first flagged one.
 	await page.goto('/projects/vetting?tab=review');
 	await expect(page.getByTestId('review-judge')).toHaveText(
 		'Checked by stand-in-judge: 3 flagged, 1 clear.',

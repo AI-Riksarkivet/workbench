@@ -79,14 +79,14 @@
 		{#if classes.length > 0}
 			<Select
 				value={query.label ?? ''}
-				ariaLabel="Browse by class"
+				ariaLabel="Filter by class"
 				onValueChange={(v) => show({ ...query, label: v || null })}
 				options={[{ value: '', label: 'Any class' }, ...classOptions(classes)]}
 			/>
 		{/if}
 		<Select
 			value={query.states[0] ?? ''}
-			ariaLabel="Browse by state"
+			ariaLabel="Filter by state"
 			onValueChange={(v) => show({ ...query, states: v ? [v as ItemQuery['states'][number]] : [] })}
 			options={[
 				{ value: '', label: 'Any labeled state' },
@@ -104,9 +104,7 @@
 				]}
 			/>
 		{:else}
-			<span class="text-muted-foreground text-xs"
-				>Your own work: a reviewer browses everyone's.</span
-			>
+			<span class="text-muted-foreground text-xs">Your own work. A reviewer sees everyone's.</span>
 		{/if}
 		{#if tasks[0]}
 			<Button
@@ -115,7 +113,7 @@
 				data-testid="browse-start"
 				title="Look through the items whose work holds a shape or a link one at a time on the canvas, claiming none and changing nothing"
 			>
-				<Play class="size-3.5" /> Browse {counted(listing?.matched ?? 0, 'item')}
+				<Play class="size-3.5" /> Look through {counted(listing?.matched ?? 0, 'item')}
 			</Button>
 		{/if}
 	</div>

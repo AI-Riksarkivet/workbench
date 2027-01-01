@@ -127,7 +127,7 @@
 		droppable = false,
 		sampling = 'off',
 		view = 'list',
-		toLabel = false,
+		openTo = null,
 		onchanged,
 	}: {
 		projectId: string;
@@ -151,8 +151,8 @@
 		sampling?: SamplingStrategy;
 		/** A list, or the items' pictures. */
 		view?: QueueView;
-		/** Only the items open to the reader's labeling: their claims, and those nobody holds. */
-		toLabel?: boolean;
+		/** Whose labeling the items are open to: only their claims, and those nobody holds; null for every item. */
+		openTo?: string | null;
 		/** Fired after any action that changed items, so the page reads the project again, and this tab (`reload`). */
 		onchanged: () => void;
 	} = $props();
@@ -167,7 +167,7 @@
 	const query = $derived(readItemQuery(asked ?? page.url.searchParams, defaultSort));
 	const filter = $derived.by(() => {
 		const params = doorParams(query, me);
-		if (toLabel && me !== null) params.set('open_to', me);
+		if (openTo !== null) params.set('open_to', openTo);
 		return params.toString();
 	});
 	const read = $derived(
@@ -968,7 +968,7 @@
 				<span class="text-xs tabular-nums">{contributors.length}</span>
 			</Button>
 		{/if}
-		{#if toLabel && first}
+		{#if openTo !== null && first}
 			{@const opens = first}
 			<Button
 				size="sm"
@@ -1156,7 +1156,7 @@
 					<Empty.Title
 						>{filtering(query)
 							? 'No items match this filter'
-							: toLabel
+							: openTo !== null
 								? 'Nothing is open to your labeling: every item is held by someone, or finished.'
 								: 'No items on this page'}</Empty.Title
 					>

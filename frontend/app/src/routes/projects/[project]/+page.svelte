@@ -131,15 +131,16 @@
 	);
 	/** The chosen screen's name, which heads it: the sidebar's row for it says the same. */
 	const screenTitle = $derived(PROJECT_SCREENS.find((entry) => entry.id === tab)?.title ?? '');
-	/** The labeling grid says the instructions itself. */
-	const instructed = $derived(
-		viewAsked(page.url.searchParams) === 'label' &&
-			shownAs(
-				page.url.searchParams,
-				'label',
-				gridClasses(choosable(classes), new Map()).labels.length > 0,
-			) === 'grid',
-	);
+	/** Whether some class labels a whole item, which is what labeling many at once is. */
+	const whole = $derived(gridClasses(choosable(classes), new Map()).labels.length > 0);
+	/** The grid, of either pass, says the instructions itself. */
+	const instructed = $derived.by(() => {
+		const view = viewAsked(page.url.searchParams);
+		return (
+			(view === 'label' || view === 'review') &&
+			shownAs(page.url.searchParams, view, whole) === 'grid'
+		);
+	});
 	const TAB_CLASS = 'flex min-w-0 flex-col gap-5';
 
 	// Past `frozen` a publish is being prepared against the answer set, so nothing may still change what this project
@@ -293,6 +294,7 @@
 					<ItemsScreen
 						bind:this={items}
 						{project}
+						{whole}
 						permissions={detail.permissions}
 						{me}
 						counted={contributors}

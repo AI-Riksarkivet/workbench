@@ -21,8 +21,15 @@ describe('the one screen of a project’s items', () => {
 	});
 
 	it('offers only what the reader can do', () => {
-		expect(viewsFor({ labels: true, reviews: false })).toEqual(['label', 'browse', 'items']);
-		expect(viewsFor({ labels: false, reviews: false })).toEqual(['browse', 'items']);
+		const nothing = { labels: false, reviews: false, annotates: false };
+		expect(viewsFor({ ...nothing, labels: true, annotates: true })).toEqual([
+			'label',
+			'browse',
+			'items',
+		]);
+		// A project that takes no more labels still has the reader's own work to look through.
+		expect(viewsFor({ ...nothing, annotates: true })).toEqual(['browse', 'items']);
+		expect(viewsFor(nothing)).toEqual(['items']);
 	});
 
 	it('shows the grid by itself only to label whole items, and as the address asks anywhere', () => {

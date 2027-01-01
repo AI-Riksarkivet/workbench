@@ -1813,7 +1813,7 @@ export async function projectsDoor(
 		const all = [...world.projects.values()];
 		return answer({
 			projects: all
-				.filter((p) => p.state === 'labeling')
+				.filter((p) => ['labeling', 'frozen'].includes(p.state))
 				.map((p) => {
 					const items = [...world.tasks.values()].filter((t) => t.project_id === p.project_id);
 					const { to_label, to_review } = waitsFor(items, sub);

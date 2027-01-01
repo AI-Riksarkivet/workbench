@@ -41,32 +41,27 @@
 
 	let {
 		projectId,
-		permissions,
 		me,
 		consensusN = 1,
 	}: {
 		projectId: string;
-		permissions: readonly string[];
 		me: string | null;
 		consensusN?: number;
 	} = $props();
 
-	const mayReview = $derived(permissions.includes('can_review'));
 	// The last verdict of a pass that came back here with nothing left, said once: taken as the tab opens.
 	const told = untrack(() => takeVerdict(projectId));
 	const query = $derived(readItemQuery(page.url.searchParams));
 	const read = $derived(
-		mayReview
-			? pageTasks({
-					projectId,
-					filter: passParams('review', query, me).toString(),
-					limit: query.size,
-					offset: (query.page - 1) * query.size,
-					judge: true,
-				})
-			: null,
+		pageTasks({
+			projectId,
+			filter: passParams('review', query, me).toString(),
+			limit: query.size,
+			offset: (query.page - 1) * query.size,
+			judge: true,
+		}),
 	);
-	const listing = $derived(read?.current?.ok ? read.current.data : null);
+	const listing = $derived(read.current?.ok ? read.current.data : null);
 	const tasks = $derived(listing?.details ?? []);
 	const judge = $derived(listing?.judge ?? null);
 	const line = $derived(judge ? judgeLine(judge) : null);
@@ -81,16 +76,16 @@
 	// It offers only a listing read while this list is open: one held from before (the reviewer gave verdicts on the
 	// canvas since) still names the items they decided as waiting, so it is read again first, and nothing is offered
 	// while a read is out.
-	const topUp = new JudgeTopUp(requestJudgement, async () => read?.refresh());
+	const topUp = new JudgeTopUp(requestJudgement, async () => read.refresh());
 	$effect(() => () => topUp.stop());
 	$effect(() => {
 		const held = read;
 		untrack(() => {
-			if (held && held.current !== undefined && !held.loading) void held.refresh();
+			if (held.current !== undefined && !held.loading) void held.refresh();
 		});
 	});
 	$effect(() => {
-		if (!judge?.available || read?.loading) return;
+		if (!judge?.available || read.loading) return;
 		const listed = tasks;
 		untrack(() => void topUp.offer(listed));
 	});
@@ -119,7 +114,7 @@
 
 	/** Read the list again: the project page's Refresh, and the reader's return to the window. */
 	export function reload(): void {
-		void read?.refresh();
+		void read.refresh();
 	}
 </script>
 
@@ -132,17 +127,13 @@
 {/snippet}
 
 <section class="flex flex-col gap-3" data-testid="review-panel">
-	{#if !mayReview}
-		<p class="text-muted-foreground text-sm" data-testid="review-not-yours">
-			Reviewing is for this project's reviewers and managers.
-		</p>
-	{:else if read?.current && !read.current.ok}
+	{#if read.current && !read.current.ok}
 		<LoadFailure
 			what="The items in review could not be read."
 			detail={read.current.detail}
 			status={read.current.status}
 			hint={ANNOTATOR_HINT}
-			onretry={() => void read?.refresh()}
+			onretry={() => void read.refresh()}
 		/>
 	{:else if !listing}
 		<ListSkeleton said="Reading the items in review…" />

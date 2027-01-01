@@ -126,6 +126,8 @@ test('a person in no organisation is told so, and nothing is listed for them', a
 
 	await expect(page.getByText('You belong to no organisation.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'New project' })).toBeDisabled();
+	// Said once: no stage is named empty beside it.
+	await expect(page.getByRole('button', { name: 'Show every project' })).toHaveCount(0);
 	// The one read besides `/me`: the projects they label in, in any organisation, of which they hold none.
 	expect((await annotatorCalls(page, who)).map((call) => call.path)).toEqual(['/me', '/projects']);
 });
@@ -467,7 +469,7 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	const saved = page.waitForRequest((req) => req.method() === 'PATCH');
 	await editor.getByRole('button', { name: 'Save' }).click();
 	await expect(example).toHaveAccessibleDescription(
-		'Paste the address of an item opened in Explore.',
+		'Paste the address of an item opened in its dataset.',
 	);
 	await expect(editor).toBeVisible();
 	await example.fill(
@@ -2128,7 +2130,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 		judge_agreed: false,
 	});
 
-	// The grid: once the Review tab has had the rest judged, one note over an item found clear and one flagged, the
+	// The grid: once To review has had the rest judged, one note over an item found clear and one flagged, the
 	// question left ticked: nothing is said of the flag.
 	await page.goto('/projects/vetting?tab=review');
 	await expect(page.getByTestId('review-judge')).toHaveText(
@@ -2254,6 +2256,17 @@ test('where no class labels a whole item, the items to label are a list that lea
 	await expect(page).toHaveURL(/\?tab=label$/);
 	await expect(page.getByRole('radio', { name: 'List' })).toBeChecked();
 	await expect(page.getByRole('table')).toBeVisible();
+	// Shown as pictures they are worked many at once all the same, and nothing there says what cannot be done.
+	await page.getByRole('radio', { name: 'Pictures' }).click();
+	await expect(page.getByTestId('grid-no-labels')).toHaveText(
+		'Open an item to label it on the canvas, or select several to submit them together.',
+	);
+	// Each view is come back to as it was last shown.
+	await page.getByRole('radio', { name: /^All/ }).click();
+	await expect(page.getByTestId('label-grid')).toHaveCount(0);
+	await page.getByRole('radio', { name: /^To label/ }).click();
+	await expect(page.getByRole('radio', { name: 'Pictures' })).toBeChecked();
+	await page.getByRole('radio', { name: 'List' }).click();
 	await page.getByRole('button', { name: 'Start labeling' }).click();
 	await expect(page).toHaveURL(/\/projects\/films\/tasks\//);
 	await expect(page.getByTestId('task-panel')).toBeVisible();
@@ -3856,16 +3869,6 @@ test('a model no selected item’s classes can hold is said not to fit and canno
 	await expect(tagger.getByRole('button', { name: 'Ask' })).toBeEnabled();
 });
 
-test('a person who may not annotate the project is offered no model to ask from the grid', async ({
-	page,
-	context,
-}) => {
-	await as(context, 'Viewer');
-	await page.goto('/projects/sorting?tab=label');
-	await expect(grid(page).getByRole('gridcell').first()).toBeVisible();
-	await expect(page.getByTestId('grid-assist-open')).toHaveCount(0);
-});
-
 test('a long run says how far it is and stops when asked, the items in flight finished and the rest untouched', async ({
 	page,
 	context,
@@ -4469,7 +4472,7 @@ const gridOrder = (page: Page) =>
 		.getByRole('gridcell')
 		.evaluateAll((cells) => cells.map((c) => c.getAttribute('data-task')));
 
-test('with least sure on, the Label and Items tabs list the items doubted most first, each saying why, and plain order restores item order', async ({
+test('with least sure on, To label and All list the items doubted most first, each saying why, and plain order restores item order', async ({
 	page,
 	context,
 }) => {
@@ -4519,7 +4522,7 @@ test('with least sure on, the Label and Items tabs list the items doubted most f
 	// A visit scores once: switching the order asked no model again.
 	expect(await samplingAsks(page, who)).toHaveLength(1);
 
-	// The Items tab serves the same order when its address names no sort.
+	// All serves the same order when its address names no sort.
 	await page.goto('/projects/triage?tab=items');
 	await expect(page.getByRole('row').nth(1).locator('[title^="letter-001/1 ·"]')).toHaveCount(1);
 	await expect(page.getByRole('row').nth(1).getByTestId('sampling-reason')).toHaveText(

@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pyarrow as pa
 import pytest
 import respx
@@ -34,6 +35,7 @@ from annotator.state.store import AnnotatorStore
 from services.annotator.tests.conftest import unit_path
 from tests.media_catalog import lakehouse_dir, write_table
 from tests.openfga import OpenFgaStore
+from tests.postgres import StateDatabase
 from workbench.exceptions import ServiceUnavailableError, register_handlers
 from workbench.governed import fga
 from workbench.governed.identity import Caller
@@ -132,36 +134,57 @@ def _item(task_id: str, project: str) -> Task:
     return Task.model_validate({"task_id": task_id, "project_id": project, "source": source, "media": {"kind": "image"}})
 
 
-def test_what_waits_for_a_person_is_of_the_projects_they_may_work_on_and_is_their_work_alone(door: _Door, openfga_store: OpenFgaStore) -> None:
-    door.keep(AnnotationProject(project_id="charters", tenant="acme", slug="charters", state=ProjectState.LABELING))
-    openfga_store.write(
-        *((f"user:keycloak~{person}", role, "project:charters") for person, role in (("alice", "owner"), ("bob", "annotator"), ("rex", "reviewer")))
-    )
-    for name in ("one", "two", "three"):
+def test_what_waits_for_a_person_is_of_the_projects_they_may_work_on_and_is_their_work_alone(
+    door: _Door, openfga_store: OpenFgaStore, state_database: StateDatabase
+) -> None:
+    grants = {
+        "charters": {"alice": "owner", "bob": "annotator", "dave": "annotator", "rex": "reviewer"},
+        "letters": {"rex": "annotator"},
+        "closed": {"bob": "annotator", "rex": "reviewer"},
+        "done": {"bob": "annotator", "rex": "reviewer"},
+        "stuck": {"alice": "owner", "bob": "annotator"},
+    }
+    for name, people in grants.items():
+        openfga_store.write(*((f"user:keycloak~{person}", role, f"project:{name}") for person, role in people.items()))
+        door.keep(AnnotationProject(project_id=name, tenant="acme", slug=name, state=ProjectState.LABELING))
+
+    def submitted(person: str, task_id: str) -> None:
+        for event in ("claim", "submit"):
+            assert door.as_(person).post(f"/tasks/{task_id}/events", json={"event": event}).status_code == 200
+
+    for name in ("rexs-claim", "bobs-work", "rexs-work", "nobodys"):
         door.seed(_item(name, "charters"))
-    assert door.as_("rex").post("/tasks/one/events", json={"event": "claim"}).status_code == 200
-    assert door.as_("bob").post("/tasks/two/events", json={"event": "claim"}).status_code == 200
-    assert door.as_("bob").post("/tasks/two/events", json={"event": "submit"}).status_code == 200
-    door.keep(
-        AnnotationProject(project_id="stuck", tenant="acme", slug="maps", title="Maps", state=ProjectState.PUBLISH_FAILED, publish_error="the store said no")
-    )
-    openfga_store.write(("user:keycloak~alice", "owner", "project:stuck"), ("user:keycloak~bob", "annotator", "project:stuck"))
+    assert door.as_("rex").post("/tasks/rexs-claim/events", json={"event": "claim"}).status_code == 200
+    submitted("bob", "bobs-work")
+    submitted("rex", "rexs-work")
+    for project in ("letters", "closed", "done"):
+        for name in ("work", "open"):
+            door.seed(_item(f"{project}-{name}", project))
+    submitted("rex", "letters-work")
+    submitted("bob", "closed-work")
+    submitted("bob", "done-work")
+    with psycopg.connect(host=state_database.host, port=state_database.port, user=state_database.user, dbname=state_database.database) as conn:
+        for name, state in (("closed", "frozen"), ("done", "published"), ("stuck", "publish_failed")):
+            conn.execute(
+                "UPDATE projects SET state = %s, document = jsonb_set(document, '{state}', to_jsonb(%s::text)) WHERE project_id = %s", (state, state, name)
+            )
 
     def waits(person: str) -> dict[str, Any]:
         return door.as_(person).get("/waiting").json()
 
-    def counts(person: str) -> list[tuple[str, int, int]]:
-        return [(p["name"], p["to_label"], p["to_review"]) for p in waits(person)["projects"]]
+    def counts(person: str) -> dict[str, tuple[int, int]]:
+        return {p["name"]: (p["to_label"], p["to_review"]) for p in waits(person)["projects"]}
 
-    # one is rex's claim, two bob's submission, three nobody's.
-    assert counts("bob") == [("charters", 1, 0)], "an annotator is offered no review, and not another's claim"
-    assert counts("rex") == [("charters", 2, 1)]
-    assert counts("alice") == [("charters", 1, 1)]
+    # What is unfinished when a project's labeling is closed still waits; a published project's items do not.
+    assert counts("dave") == {"charters": (1, 0)}, "an annotator is offered no review, and not another's claim"
+    assert counts("bob") == {"charters": (1, 0), "closed": (1, 0)}
+    assert counts("rex") == {"charters": (2, 1), "letters": (1, 0), "closed": (1, 1)}, "nobody is offered their own submission"
+    assert counts("alice") == {"charters": (1, 2)}
     assert waits("mallory") == {"projects": [], "publishes": [], "truncated": False}
     # Granted one more project than the store lists, tom is told his may be cut.
     _annotates(openfga_store, "tom", fga.LIST_OBJECTS_MAX + 1)
     assert waits("tom")["truncated"] is True
-    assert waits("alice")["publishes"] == [{"project_id": "stuck", "name": "Maps", "tenant": "acme", "failed": True}]
+    assert waits("alice")["publishes"] == [{"project_id": "stuck", "name": "stuck", "tenant": "acme", "failed": True}]
     assert waits("bob")["publishes"] == [], "a publish is its publishers' to know of"
 
 

@@ -26,19 +26,30 @@ export interface Waiting {
 	/** Whether the project takes labels now and the reader may label. */
 	labels: boolean;
 	reviews: boolean;
+	/** Whether the reader labels here at all, so may have labeled work to look through. */
+	annotates: boolean;
 	toLabel: number | null;
 	toReview: number | null;
 }
 
 /** The views offered: what the reader cannot do is not one of them. */
-export const viewsFor = ({ labels, reviews }: Pick<Waiting, 'labels' | 'reviews'>): ItemView[] =>
-	ITEM_VIEWS.map(({ id }) => id).filter(
-		(id) => (id !== 'label' || labels) && (id !== 'review' || reviews),
-	);
+export const viewsFor = ({
+	labels,
+	reviews,
+	annotates,
+}: Pick<Waiting, 'labels' | 'reviews' | 'annotates'>): ItemView[] => {
+	const may = { label: labels, review: reviews, browse: reviews || annotates, items: true };
+	return ITEM_VIEWS.map(({ id }) => id).filter((id) => may[id]);
+};
 
 /** Where the screen opens: on the work waiting for the reader's review, else on the items they may label, else on every
  *  item; null while a count that decides it is still being read. */
-export function openingView({ labels, reviews, toLabel, toReview }: Waiting): ItemView | null {
+export function openingView({
+	labels,
+	reviews,
+	toLabel,
+	toReview,
+}: Omit<Waiting, 'annotates'>): ItemView | null {
 	if (reviews) {
 		if (toReview === null) return null;
 		if (toReview > 0) return 'review';

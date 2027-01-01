@@ -15,7 +15,7 @@
 	import { datasetName, toldApart } from '#lib/dataset-label.ts';
 	import { fetchDatasets } from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
-	import { HOME } from '#lib/nav-names.ts';
+	import { DATA, HOME, WORK } from '#lib/nav-names.ts';
 	import type { IconComponent, PageNav, PageNavLeaf } from './nav-config.ts';
 	import { asksForPalette, matching } from './palette.ts';
 	import Keycaps from '@workbench/keys/Keycaps.svelte';
@@ -92,8 +92,20 @@
 	);
 	const pages = $derived<Place[]>([
 		{ key: 'page home', name: HOME, href: link('/'), icon: House },
-		{ key: 'page datasets', name: 'Datasets', href: link('/datasets'), icon: Database },
-		{ key: 'page projects', name: 'Projects', href: link('/projects'), icon: FolderKanban },
+		{
+			key: 'page datasets',
+			name: DATA,
+			detail: 'Datasets',
+			href: link('/datasets'),
+			icon: Database,
+		},
+		{
+			key: 'page projects',
+			name: WORK,
+			detail: 'Projects',
+			href: link('/projects'),
+			icon: FolderKanban,
+		},
 	]);
 	const rows = $derived(
 		matching(

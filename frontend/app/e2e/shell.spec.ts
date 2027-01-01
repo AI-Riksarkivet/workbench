@@ -382,10 +382,14 @@ test('a project’s sidebar is the menu, the project switcher with its recents a
 	await page.keyboard.press('Escape');
 	await page.unrouteAll();
 
-	// A review's address opened directly says whose it is.
+	// An address of a view they are not offered opens on what waits for them, and one who only looks sees every item.
 	await page.goto('/projects/sorting?tab=review');
-	await expect(page.getByTestId('review-not-yours')).toHaveText(
-		"Reviewing is for this project's reviewers and managers.",
+	await expect(page).toHaveURL(/\/projects\/sorting\?tab=label$/);
+	await signIn(context, person('Viewer'));
+	await page.goto('/projects/sorting?tab=label');
+	await expect(page).toHaveURL(/\/projects\/sorting\?tab=items$/);
+	await expect(page.getByRole('radiogroup', { name: 'Which items' }).getByRole('radio')).toHaveText(
+		[/^All/],
 	);
 });
 
@@ -407,6 +411,12 @@ test('the command palette goes from any page to a screen, a recent place or any 
 	await page.keyboard.press('Control+k');
 	const palette = page.getByRole('dialog', { name: 'Go to' });
 	await expect(palette.getByRole('option', { name: 'Settings' })).toBeVisible();
+	// The menu's places, by the menu's words, and the other views of the project's items.
+	await page.keyboard.type('work');
+	await expect(palette.getByRole('option', { name: /^Work/ })).toBeVisible();
+	await page.keyboard.press('Control+a');
+	await page.keyboard.type('labeled');
+	await expect(palette.getByRole('option', { name: 'Labeled' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(palette).toHaveCount(0);
 	await expect(opener).toBeFocused();

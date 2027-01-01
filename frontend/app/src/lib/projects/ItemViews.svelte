@@ -25,7 +25,7 @@
 		onas: (as: QueueView) => void;
 	} = $props();
 
-	const views = $derived(ITEM_VIEWS.filter(({ id }) => offered.includes(id) || id === view));
+	const views = $derived(ITEM_VIEWS.filter(({ id }) => offered.includes(id)));
 </script>
 
 <div class="flex flex-wrap items-center gap-2" data-testid="item-views">

@@ -413,7 +413,7 @@
 			</Empty.Root>
 		{/if}
 
-		{#if narrowed && found === 0 && !reading}
+		{#if narrowed && found === 0 && everyProject.length > 0 && !reading}
 			<Empty.Root variant="card">
 				<Empty.Header>
 					<Empty.Media variant="icon"><SearchX /></Empty.Media>
