@@ -2,7 +2,7 @@
 
 The lakehouse moves no data: a user's pipeline, on its own compute and orchestrator, reads tables and writes others
 through the catalog's Lance Namespace doors ([ADR 0155](adr/0155-the-medallion-is-tier-governance-in-the-catalog.md),
-amended by [ADR 0156](adr/0156-the-audit-grilling-amends-0155.md)). What it governs is the catalog's write path: who may
+amended by [ADR 0156](adr/0156-provenance-travels-in-the-specs-context-and-one-judge-decides-every-write.md)). What it governs is the catalog's write path: who may
 write, what a write under the run rule must name, which keys are the platform's, and what a table's data contract
 forbids a commit. How a project layers its data (bronze, silver and gold, or anything else) is its own vocabulary, which it
 keeps as labels ([ADR 0211](adr/0211-labels-a-project-defines-replace-tiers-and-the-run-rule-stands-alone.md)).
