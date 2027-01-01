@@ -1,0 +1,7 @@
+What a publish and an export cost the annotator that runs them, and a person who saves meanwhile (#91), taken by
+`make publish-readings`. docs/PERFORMANCE.md § A publish and an export of any size gives the figures as a table.
+
+LAYOUT
+
+  before/    main at e3ed2153, every file as the script wrote it ("-dirty" in them is the script itself, not yet
+             committed). The three cases of 1,000,000 labels ended killed at the pod's limit.

@@ -1,4 +1,4 @@
-.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt sjobod-contract sjobod-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings live-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
+.PHONY: help install sync local local-stop test lint forbidden-names fmt typecheck check frontend-check frontend-fmt sjobod-contract sjobod-contract-refresh app-dev app-e2e dagger-e2e perf-readings scale-readings people-readings live-readings publish-readings label-readings sql-readings image claude-bootstrap openfga openbao rustfs postgres fga-test fga-model model-protocol chart-check \
 	deploy-dev undeploy-dev dev-clean-tree dev-images dev-postgres dev-openfga dev-model-stand-in dev-release dev-readback dev-live-suite \
 	dev-undeploy-release dev-undeploy-model-stand-in dev-undeploy-openfga dev-undeploy-postgres dev-undeploy-namespace
 
@@ -254,6 +254,22 @@ LIVE_OUT ?= perf-readings/$(shell git rev-parse --short=8 HEAD)/live
 live-readings: sync rustfs postgres openfga
 	uv run --no-sync python -m scripts.readings.people_readings --catalog $(PEOPLE_CATALOG) --visits label --people $(LIVE_PEOPLE) \
 		--live $(LIVE) --items $(LIVE_ITEMS) --pages $(LIVE_PAGES) $(if $(LIVE_CODE),--code $(abspath $(LIVE_CODE))) --out $(abspath $(LIVE_OUT))
+
+# A publish and an export of any size (docs/PERFORMANCE.md § A publish and an export of any size, #91): projects of 50,000 and
+# 1,000,000 labels, each published, exported, and both at once, by one copy of the annotator in a control group with its
+# pod's limits (`systemd-run --user`), over the suite's stand-in lakehouse and the pinned RustFS, while a person saves in
+# another project (`scripts/readings/publish_readings.py`), one JSON per case under PUBLISH_OUT
+# (`perf-readings/<commit>/publish/`). It listens on 8820. PUBLISH_LABELS, PUBLISH_EACH (labels an item) and PUBLISH_RUNS
+# narrow it; PUBLISH_CODE takes the reading of another checkout's annotator, installed there, so a change is read before
+# and after by one command. A recording on this machine, never a gate.
+PUBLISH_LABELS ?= 50000,1000000
+PUBLISH_EACH ?= 20
+PUBLISH_RUNS ?= publish,export,both
+PUBLISH_CODE ?=
+PUBLISH_OUT ?=
+publish-readings: sync rustfs postgres openfga
+	uv run --no-sync python -m scripts.readings.publish_readings --labels $(PUBLISH_LABELS) --each $(PUBLISH_EACH) --runs $(PUBLISH_RUNS) \
+		$(if $(PUBLISH_CODE),--code $(abspath $(PUBLISH_CODE))) $(if $(PUBLISH_OUT),--out $(abspath $(PUBLISH_OUT)))
 
 # What an item's published labels cost (docs/PERFORMANCE.md § An item's published labels, #163): a publish of 1,000,000
 # labels, written once under LABEL_CATALOG, read through the viewer's doors on the disk and in the pinned RustFS behind a
