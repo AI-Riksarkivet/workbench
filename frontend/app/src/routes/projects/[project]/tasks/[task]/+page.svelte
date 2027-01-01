@@ -124,7 +124,7 @@
 
 	// LIVE (ADR 0040, 0054): what another person does to the open item appears. A change of its record (a claim, a submit,
 	// a review) reads the task again; a save of its work is handed to the canvas, which reads it again or, with unsaved
-	// edits of the reader's own, keeps them and says the item changed. Of the other items the walk reads those it holds or
+	// edits of the reader's own, keeps them and says the item changed. A project closed or published is read again too. Of the other items the walk reads those it holds or
 	// may now hold (`live-list.ts`), and is read whole for its place in a longer walk at most once every 15 s or so (`seldom`).
 	// A burst (a bulk action tells one change per item) reads once (`gathered`). The feed is the task's own project's,
 	// whatever the address names.
@@ -143,6 +143,7 @@
 			if (seen.some(({ kind }) => kind !== 'task')) {
 				void taskRead.reread();
 				void walkRead.reread();
+				void detailRead?.reread();
 				return;
 			}
 			const changes = seen.filter((event): event is LiveChange => event.kind === 'task');

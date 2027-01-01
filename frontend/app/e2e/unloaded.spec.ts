@@ -102,7 +102,7 @@ test('a page whose code does not come is opened when it comes in time, else says
 	const refused = page.getByRole('heading', { name: 'This page could not be loaded' });
 
 	const lost = await failing(page, consoleGuard, /\/nodes\//);
-	await page.getByRole('link', { name: 'Annotate' }).click();
+	await page.getByRole('link', { name: 'Work' }).click();
 	await expect(refused).toBeVisible(PAST_THE_WAITS);
 	const failed = page.waitForEvent('requestfailed');
 	await page.getByRole('button', { name: 'Try again' }).click();
@@ -140,7 +140,7 @@ test('a tab left open over a new release opens the page asked for in that releas
 		if (asked.isNavigationRequest()) released = true;
 	});
 
-	await page.getByRole('link', { name: 'Annotate' }).click();
+	await page.getByRole('link', { name: 'Work' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Projects' })).toBeVisible();
 	expect(await inOld()).toBe(false);
 });
