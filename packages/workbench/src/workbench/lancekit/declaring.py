@@ -255,7 +255,7 @@ def _placed(search: SearchOption, answers: Answers, bases: Sequence[Declared], t
     cluster = _one("search.atlas_cluster", search.atlas_cluster, answers, str)
     if x is None and y is None:
         if answers.get("search.atlas_cluster") is not None:
-            raise AnswerRefused("search.atlas_cluster", "groups the points of an atlas: name their x and y, or leave it out")
+            raise AnswerRefused("search.atlas_cluster", "groups the points of a map: name their x and y, or leave it out")
         return None
     if x is None:
         raise AnswerRefused("search.atlas_x", "name the column of a point's x beside its y, or leave both out")
@@ -405,7 +405,7 @@ def declare(
     if stray := sorted(set(answers) - CHOICES - set(models) - set(atlases) - {lost}):
         raise AnswerRefused(stray[0], "names no choice")
     if kept := sorted(path for path in atlases if path in answers and answers[path] is not None):
-        raise AnswerRefused(kept[0], "an atlas is kept unless answered null, which leaves it out")
+        raise AnswerRefused(kept[0], "a map is kept unless answered null, which leaves it out")
 
     document = _one("document", suggestion.document, answers, lambda d: f"{d.table}.{d.media_blob}")
     binding: DocumentBinding | None = None
@@ -509,7 +509,7 @@ def _with_topics(declared: Declared, search: SearchOption, answers: Answers, sta
     path = "search.atlas_topics"
     topics = _columns(path, search.atlas_topics, answers)
     if topics and path in answers and all(space.table != search.row_table for space in declared.atlas):
-        raise AnswerRefused(path, "says what the points of an atlas are about: name their x and y, or leave it out")
+        raise AnswerRefused(path, "says what the points of a map are about: name their x and y, or leave it out")
     drawn = [space for space in standing.atlas if space.table == search.row_table] if standing is not None else []
     if path not in answers and not topics and (not drawn or any(space.topics for space in drawn)):
         return declared

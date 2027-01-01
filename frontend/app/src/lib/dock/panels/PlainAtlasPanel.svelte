@@ -255,8 +255,8 @@
 	$effect(() =>
 		shortcuts.offer(() => [
 			{
-				heading: 'The Atlas',
-				note: 'While the focus is in the Atlas.',
+				heading: 'The map',
+				note: 'While the focus is in the map.',
 				items: Object.values(ATLAS_KEYS),
 			},
 		]),
@@ -443,7 +443,7 @@
 {/snippet}
 
 <PanelFrame
-	name="Atlas"
+	name="Map"
 	keys={clearsSelection(atlas)}
 	filters={pts && !editing ? narrowing : undefined}
 	modes={pts && !editing ? modes : undefined}
@@ -481,7 +481,7 @@
 			</div>
 		{:else if missing.length > 0}
 			<div class="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center" role="alert">
-				<p class="text-sm font-medium">This atlas cannot be drawn</p>
+				<p class="text-sm font-medium">This map cannot be drawn</p>
 				<p class="text-muted-foreground text-xs">
 					Its set-up names {missing.length === 1 ? 'a column' : 'columns'} the table no longer holds:
 					<span class="text-foreground font-mono">{missing.join(', ')}</span>.
@@ -492,13 +492,13 @@
 			<div class="m-auto flex flex-col items-center gap-1 px-6 text-center text-sm" role="status">
 				<span class="text-destructive">{gpuReason}</span>
 				<span class="text-muted-foreground"
-					>The atlas draws with WebGPU. The rows work without it.</span
+					>The map draws with WebGPU. The rows work without it.</span
 				>
 			</div>
 		{:else if read?.error && !pts}
 			<div class="grid h-full place-items-center">
 				<ReadFailure
-					what="The atlas could not be drawn."
+					what="The map could not be drawn."
 					error={read.error}
 					onretry={() => void read.refresh()}
 				/>
@@ -511,7 +511,7 @@
 					{map}
 					storageKey="workbench-plain-atlas-pane"
 					beside={maximized && rowOpen
-						? { title: 'Row', content: row, onclose: () => (closedRow = opened) }
+						? { title: 'Values', content: row, onclose: () => (closedRow = opened) }
 						: null}
 					under={atlas.selectedCount > 0 &&
 					(maximized ? selectionPane.maximized : selectionPane.docked && describes)

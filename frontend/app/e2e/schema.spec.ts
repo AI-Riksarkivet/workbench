@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { animationFrames, expect, person, signIn, test, wait } from './session';
 import { EDGE } from './ports';
-import { dockGroups, footer, shown, toolbar } from './panel';
+import { dockGroups, footer, openPanel, shown, toolbar } from './panel';
 import { rail } from './rail';
 import type { DatasetSchema } from '../src/lib/api/datasets.api.ts';
 
@@ -97,7 +97,7 @@ test('the list carries the same facts and is read, folded and opened with the ke
 	// Its heading, and each table's heading and its fields: five of the letters' chunks, four of their
 	// documents, 12 of their graph's four.
 	await expect(rows).toHaveCount(28);
-	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Atlas points\s*4 rows · v3 · 5 fields/);
+	await expect(rows.nth(1)).toContainText(/chunks\s*Items, Map points\s*4 rows · v3 · 5 fields/);
 	await expect(rows.nth(2).getByRole('cell')).toHaveText([
 		'text',
 		'Key, Names its document',
@@ -227,7 +227,7 @@ test('that nothing describes a dataset is said while its schema is read, once it
 		.getByRole('row')
 		.nth(1)
 		.click();
-	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Row']]);
+	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Values']]);
 	const readable = () =>
 		shown(page, 'Schema').evaluate((said, count) => {
 			const range = document.createRange();
@@ -313,7 +313,7 @@ test('a stamped dataset’s description is read beside its tables, each role lit
 		'But its graph names ‘voyages’, which was made again since it was set, so it is left out.',
 	);
 	await expect(pane.getByTestId('overrides')).toHaveText(
-		'It stands over the pipeline’s stamp, and differs in Body text and the atlas.',
+		'It stands over the pipeline’s stamp, and differs in Body text and the map.',
 	);
 	await expect(pane.getByTestId('stamp-changed')).toHaveText(
 		'The pipeline has stamped a new description since this one was set.',
@@ -443,7 +443,7 @@ test('a check of a plain table lists its empty keys in Rows, says why one could 
 	await expect(page.getByRole('region', { name: 'Rows' }).first()).toContainText('n is null');
 	await expect(page).toHaveURL(/where=n\.is_null/);
 
-	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	await openPanel(page, 'Load times');
 	const loads = page.getByRole('table', { name: 'What this page loaded' });
 	await expect(loads.getByText('Cancelled', { exact: true })).toBeVisible();
 });

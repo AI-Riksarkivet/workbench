@@ -7,7 +7,7 @@ describe('a cluster’s name', () => {
 	it('is the topic nearly all of its points carry beside its number, and its number alone where they carry none or several', () => {
 		const names = clusterNames([0, 0, 1, 1, 2, 2], topics);
 
-		expect([...names.values()].map(saidOf)).toEqual(['Courts #0', 'Shipping #1', 'cluster #2']);
+		expect([...names.values()].map(saidOf)).toEqual(['Courts #0', 'Shipping #1', 'Group 2']);
 	});
 });
 

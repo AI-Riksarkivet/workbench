@@ -1,8 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, person, signIn, slowly, test } from './session';
-import { footer, shown, slowLoad, toolbar } from './panel';
+import { footer, openPanel, shown, slowLoad, toolbar } from './panel';
 import { popOut } from './popout';
-import { rail } from './rail';
 
 // What the page read, as a panel of the dataset's dock (`#lib/dock/panels/ReadsPanel.svelte`): each answer's own summary
 // (`read-summary.ts` says one for a search and a page of documents), collected by the app's one fetch seam.
@@ -116,8 +115,8 @@ test('the list is narrowed by panel, unfolds to the whole of a read by the keybo
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await signIn(context, person('Ada'));
 	await page.goto(LETTERS);
-	// From the sidebar, as any panel.
-	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	// From the dock's menu, as any panel.
+	await openPanel(page, 'Load times');
 	await expect(read(page, 'Documents')).toBeVisible();
 	await search(page, 'harbour');
 	await expect(read(page, 'Search')).toContainText('by keyword');
@@ -154,8 +153,8 @@ test('every load is called by what it asked for, never by its address: one for a
 	const addressed = list(page).getByRole('button', { name: /\// });
 	await signIn(context, person('Ada'));
 	await page.goto('/datasets');
-	await page.getByRole('link', { name: /acme\$films/ }).click();
-	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	await page.getByRole('link', { name: /^Films\b/ }).click();
+	await openPanel(page, 'Load times');
 	await expect(read(page, 'Summary for its card')).toBeVisible();
 	await expect(addressed).toHaveCount(0);
 

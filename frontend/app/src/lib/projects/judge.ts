@@ -17,11 +17,12 @@ import type { JudgeState, TaskDetail } from '#lib/api/projects.types.ts';
 /** The judge's line over a reviewer's list: how it has read the items waiting, why it cannot be asked, or (quietly)
  *  that the project names none. */
 export function judgeLine(judge: JudgeState): { tone: keyof typeof TONE_CLASS; text: string } {
-	if (judge.model === '') return { tone: 'quiet', text: 'This project has no judge.' };
-	if (!judge.available) return { tone: 'warn', text: `The judge is unavailable: ${judge.reason}` };
+	if (judge.model === '') return { tone: 'quiet', text: 'This project has no checking model.' };
+	if (!judge.available)
+		return { tone: 'warn', text: `The checking model is unavailable: ${judge.reason}` };
 	const parts = [`${judge.flagged} flagged`, `${judge.clear} clear`];
-	if (judge.unread > 0) parts.push(`${judge.unread} not judged`);
-	return { tone: 'told', text: `Judge ${judge.model}: ${parts.join(', ')}.` };
+	if (judge.unread > 0) parts.push(`${judge.unread} not checked`);
+	return { tone: 'told', text: `Checked by ${judge.model}: ${parts.join(', ')}.` };
 }
 
 /** How each tone of the judge's line is set. */

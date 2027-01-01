@@ -9,6 +9,13 @@
 	// object the half is about, and that object's panels or screens. Collapsed, it is their icons, the halves one button.
 	let { pathname = '', pageNav = null }: { pathname?: string; pageNav?: PageNavConfig | null } =
 		$props();
+
+	/** The rows that are places to go: a panel that opens with what it shows is found by "Go to…" alone. */
+	const groups = $derived(
+		(pageNav?.rows?.groups ?? [])
+			.map(({ label, items }) => ({ label, items: items.filter((row) => row.listed !== false) }))
+			.filter(({ items }) => items.length > 0),
+	);
 </script>
 
 <Sidebar.Root collapsible="icon">
@@ -23,7 +30,7 @@
 				{/if}
 			</Sidebar.Header>
 			<Sidebar.Content>
-				{#each pageNav.rows?.groups ?? [] as { label, items } (label)}
+				{#each groups as { label, items } (label)}
 					<Sidebar.Group>
 						<Sidebar.GroupLabel>{label}</Sidebar.GroupLabel>
 						<Sidebar.GroupContent>

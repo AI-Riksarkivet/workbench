@@ -65,7 +65,7 @@ test('the projects of the reader’s organisation are listed with their state an
 	await expect(
 		list.getByRole('link', { name: /Letters.*Labeling.*1 of 4 items finished/s }),
 	).toBeVisible();
-	await expect(list.getByRole('link', { name: /Charters.*Frozen/s })).toBeVisible();
+	await expect(list.getByRole('link', { name: /Charters.*Labeling closed/s })).toBeVisible();
 	await expect(page).toHaveTitle('Projects · workbench');
 	// A project's address names it once, in its path.
 	await expect(list.getByRole('link', { name: /Letters/ })).toHaveAttribute(
@@ -83,7 +83,7 @@ test('the projects of the reader’s organisation are listed with their state an
 	expect(await violations()).toEqual([]);
 });
 
-test('the projects are found by a search or a stage, which the address holds, those still worked on first', async ({
+test('the projects are found by a search or a stage, which the address holds, and open on those still worked on', async ({
 	page,
 	context,
 }) => {
@@ -97,6 +97,11 @@ test('the projects are found by a search or a stage, which the address holds, th
 	await page.goto('/projects');
 	const links = page.getByRole('list', { name: 'Projects of acme' }).getByRole('link');
 	await expect(links.first()).toContainText('Panel');
+	await expect(links.filter({ hasText: 'Letters' })).toHaveCount(0);
+	await expect(page.getByRole('radio', { name: /^Archived/ })).toHaveText(/Archived\s*1/);
+
+	await page.getByRole('radio', { name: 'All' }).click();
+	await expect(page).toHaveURL(/stage=all/);
 	await expect(links.last()).toContainText('Letters');
 
 	await page.getByRole('radio', { name: /^Archived/ }).click();
@@ -388,7 +393,7 @@ test('a viewer is offered no transition of the project, no publish, and not who 
 	await expect(page.getByTestId('reader-role')).toHaveAccessibleDescription(
 		'You can view this project; your role does not let you change it.',
 	);
-	await expect(page.getByRole('button', { name: /Freeze|Send items/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Close labeling|Send items/ })).toHaveCount(0);
 	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('members-not-shown')).toBeVisible();
 	await openScreen(page, 'Publish');
@@ -486,9 +491,9 @@ test('a manager edits the labels while labeling, is told of labels the form cann
 	await expect(page.getByTestId('label-taxonomy')).toContainText('letter');
 	await expect(page.getByTestId('edit-ontology-trigger')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Freeze' }).click();
+	await page.getByRole('button', { name: 'Close labeling' }).click();
 
-	await expect(page.getByTestId('project-state')).toHaveText('Frozen');
+	await expect(page.getByTestId('project-state')).toHaveText('Labeling closed');
 	await openScreen(page, 'Settings');
 	await expect(page.getByTestId('edit-ontology-trigger')).toHaveCount(0);
 });
@@ -869,8 +874,8 @@ test('consensus: each replica wears its chip, and the create form sends how many
 }) => {
 	await as(context, 'Manager');
 	await panel(page);
-	await expect(page.getByText('Replica 1/2')).toHaveCount(2);
-	await expect(page.getByText('Replica 2/2')).toHaveCount(2);
+	await expect(page.getByText('Copy 1 of 2')).toHaveCount(2);
+	await expect(page.getByText('Copy 2 of 2')).toHaveCount(2);
 
 	await page.goto('/projects');
 	await page.getByRole('button', { name: 'New project' }).click();
@@ -1948,7 +1953,7 @@ test('the review tab asks the judge about the items it has not read, then lists 
 	await page.goto('/projects/vetting?tab=review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'Judge stand-in-judge: 3 flagged, 1 clear.',
+		'Checked by stand-in-judge: 3 flagged, 1 clear.',
 	);
 	// The three items no judge had read were asked about once each; the one judged at its submit was not.
 	expect((await judgeAsks(page, who)).map((c) => [c.path, c.status]).sort()).toEqual([
@@ -2017,7 +2022,7 @@ test('a judge that fails is said unavailable, is asked once per item and no more
 	await page.goto('/projects/appeals?tab=review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'The judge is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
+		'The checking model is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
 	);
 	const items = page.getByTestId('review-list').locator(':scope > li');
 	await expect(items).toHaveCount(4);
@@ -2038,7 +2043,7 @@ test('a judge that fails is said unavailable, is asked once per item and no more
 	await faultOn(page, who, '/api/assist/models', 'no-endpoint');
 	await page.reload();
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'The judge is unavailable: assist is unavailable: this deployment names no model endpoint',
+		'The checking model is unavailable: assist is unavailable: this deployment names no model endpoint',
 	);
 	await expect(items).toHaveCount(4);
 	expect(await judgeAsks(page, who)).toHaveLength(4);
@@ -2060,7 +2065,7 @@ test('an item refused for itself stays not judged and is asked no more, while th
 	await page.goto('/projects/vetting?tab=review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'Judge stand-in-judge: 3 flagged, 0 clear, 1 not judged.',
+		'Checked by stand-in-judge: 3 flagged, 0 clear, 1 not checked.',
 	);
 	const items = page.getByTestId('review-list').locator(':scope > li');
 	await expect(items.nth(3)).toContainText(nameOf('letter-001/0'));
@@ -2108,7 +2113,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	const form = page.getByTestId('items-send-back');
 	await expect(form.getByRole('heading')).toHaveText(`Send back ${NAMES['map-003/0']}`);
 	const question = form.getByTestId('send-back-judge');
-	await expect(question).toHaveText("The judge's flag was right");
+	await expect(question).toHaveText('The checking model was right');
 	await expect(question.getByRole('checkbox')).toBeChecked();
 	await question.getByRole('checkbox').click();
 	await form.getByRole('textbox').fill('The caption is a figure after all? No.');
@@ -2124,7 +2129,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	// question left ticked: nothing is said of the flag.
 	await page.goto('/projects/vetting?tab=review');
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'Judge stand-in-judge: 2 flagged, 1 clear.',
+		'Checked by stand-in-judge: 2 flagged, 1 clear.',
 	);
 	await page.goto('/projects/vetting?tab=label&pass=review');
 	await cellOf(page, 'vetting-a').click();
@@ -2133,7 +2138,7 @@ test('sending a flagged item back from the items table or the grid asks whether 
 	await page.getByTestId('grid-bulk-request_changes').click();
 	const gridForm = page.getByTestId('grid-send-back');
 	await expect(gridForm.getByRole('heading')).toHaveText('Send back 2 items');
-	await expect(gridForm.getByTestId('send-back-judge')).toHaveText("The judge's flag was right");
+	await expect(gridForm.getByTestId('send-back-judge')).toHaveText('The checking model was right');
 	await gridForm.getByRole('textbox').fill('Look again.');
 	await gridForm.getByRole('button', { name: 'Send back' }).click();
 	await expect(page.getByTestId('grid-notice')).toHaveText('Sent back: 2 items.');
@@ -2147,11 +2152,11 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 }) => {
 	const who = await as(context, 'Manager');
 	await page.goto('/projects/letters?tab=settings');
-	const judge = page.getByLabel('Judge', { exact: true });
+	const judge = page.getByLabel('Checking model', { exact: true });
 	// The models that judge labels, and no other.
 	await judge.click();
 	await expect(page.getByRole('option')).toHaveText([
-		'No judge',
+		'No checking model',
 		'Stand-in that never answers (stand-in-slow)',
 		'Stand-in that fails (stand-in-failing)',
 		'Stand-in judge (stand-in-judge)',
@@ -2169,7 +2174,7 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 	await expect(outcome(page)).toContainText('The settings are saved.');
 
 	sent = patched();
-	await choose(judge, 'No judge');
+	await choose(judge, 'No checking model');
 	await page.getByTestId('settings-save').click();
 	expect((await sent).postDataJSON()).toEqual({ judge_model: '' });
 
@@ -2184,7 +2189,7 @@ test('a manager names the project’s judge from the endpoint’s judges and cle
 	);
 	await judge.click();
 	await expect(page.getByRole('option')).toHaveText([
-		'No judge',
+		'No checking model',
 		'stand-in-judge (not served by the model endpoint now)',
 	]);
 });
@@ -2195,8 +2200,8 @@ test('someone who may not change the judge reads the judge the project names, ne
 }) => {
 	await as(context, 'Reviewer');
 	await page.goto('/projects/vetting?tab=settings');
-	const judge = page.getByLabel('Judge', { exact: true });
-	await expect(judge).toHaveAccessibleName('Judge stand-in-judge');
+	const judge = page.getByLabel('Checking model', { exact: true });
+	await expect(judge).toHaveAccessibleName('Checking model stand-in-judge');
 	await expect(judge).toBeDisabled();
 	await expect(page.getByTestId('settings-judge-reason')).toHaveCount(0);
 });

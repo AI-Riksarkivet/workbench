@@ -129,7 +129,7 @@
 	{#if task.judgement}
 		<JudgeVerdict judgement={task.judgement} />
 	{:else if judge?.available}
-		<span class="text-muted-foreground text-xs" data-testid="judge-unread">Not judged yet</span>
+		<span class="text-muted-foreground text-xs" data-testid="judge-unread">Not checked yet</span>
 	{/if}
 {/snippet}
 
@@ -183,7 +183,7 @@
 			</p>
 		{:else if line && listing.matched > 0}
 			<p class={TONE_CLASS[line.tone]} data-testid="review-judge">
-				{line.text}{topUp.judging ? ' Asking the judge…' : ''}
+				{line.text}{topUp.judging ? ' Asking the checking model…' : ''}
 			</p>
 		{/if}
 		{#if listing.matched > 0}

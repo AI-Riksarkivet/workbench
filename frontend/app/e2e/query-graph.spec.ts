@@ -194,8 +194,8 @@ test('an example waits for its value, which is found by the graph’s own search
 	await expect(panel(page).getByRole('table')).toContainText('The harbour');
 	await expect(shown(page, 'Query')).toHaveText('1–1 of 1 row');
 
-	await page.getByRole('tab', { name: 'Atlas' }).click();
-	await expect(shown(page, 'Atlas')).toHaveText('2 of 60 points lit');
+	await page.getByRole('tab', { name: 'Map' }).click();
+	await expect(shown(page, 'Map')).toHaveText('2 of 60 points lit');
 
 	// A node of the answer is expanded as one of the Graph panel's is, and what of its neighbours is not drawn is said.
 	await page.getByRole('tab', { name: 'Query' }).click();
@@ -210,7 +210,7 @@ test('an example waits for its value, which is found by the graph’s own search
 	).toBeVisible();
 
 	// Shown again with its graph drawn, the panel's own act comes before its graph's, as it did when it was first drawn.
-	await page.getByRole('tab', { name: 'Atlas' }).click();
+	await page.getByRole('tab', { name: 'Map' }).click();
 	await page.getByRole('tab', { name: 'Query' }).click();
 	await expect(panel(page).getByTestId('graph-canvas')).toHaveAttribute('data-ready', 'true');
 	await page.keyboard.press('Control+k');

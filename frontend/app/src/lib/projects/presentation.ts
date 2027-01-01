@@ -30,7 +30,7 @@ export function roleLabel(relation: string): string {
 export const PROJECT_STATE_LABELS: Record<ProjectState, string> = {
 	draft: 'Draft',
 	labeling: 'Labeling',
-	frozen: 'Frozen',
+	frozen: 'Labeling closed',
 	publishing: 'Publishing',
 	published: 'Published',
 	publish_failed: 'Publish failed',
@@ -44,7 +44,7 @@ export const PROJECT_STATE_STATUS: Record<
 > = {
 	draft: { text: 'Project in draft', tone: 'neutral' },
 	labeling: { text: 'Project open for labeling', tone: 'accent' },
-	frozen: { text: 'Project frozen', tone: 'neutral' },
+	frozen: { text: 'Project closed for labeling', tone: 'neutral' },
 	publishing: { text: 'Project publishing', tone: 'warning' },
 	published: { text: 'Project published', tone: 'success' },
 	publish_failed: { text: 'Project: publish failed', tone: 'destructive' },
@@ -102,7 +102,7 @@ type PersonEvent =
  *  not a second vocabulary: `fix_and_accept` must remain distinguishable from `accept`. */
 export const EVENT_LABELS: Record<PersonEvent, string> = {
 	open: 'Open for labeling',
-	freeze: 'Freeze',
+	freeze: 'Close labeling',
 	publish: 'Publish…',
 	abandon_publish: 'Abandon publish',
 	archive: 'Archive',
@@ -175,7 +175,7 @@ export function roleWord(permissions: readonly string[]): string {
 /** What a project's own transition did, once it is done, as its outcome is told. */
 export const PROJECT_EVENT_DONE: Record<string, string> = {
 	open: 'Open for labeling',
-	freeze: 'Frozen',
+	freeze: 'Labeling closed',
 	archive: 'Archived',
 };
 
@@ -186,9 +186,9 @@ export function roleSummary(permissions: readonly string[]): string {
 	if (has('can_administer'))
 		return 'You own this project: you manage it, and grant its owner and manager roles.';
 	if (has('can_manage'))
-		return 'You manage this project: you open, freeze and publish it, and grant its roles.';
+		return 'You manage this project: you open it, close its labeling, publish it, and grant its roles.';
 	if (has('can_review'))
-		return 'You review in this project: you label items and judge what others submit.';
+		return 'You review in this project: you label items and check what others submit.';
 	if (has('can_annotate')) return 'You annotate in this project: you claim items and label them.';
 	return 'You can view this project; your role does not let you change it.';
 }

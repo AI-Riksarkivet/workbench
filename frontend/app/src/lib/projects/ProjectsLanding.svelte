@@ -33,8 +33,11 @@
 	import { PROJECT_STATE_LABELS, PROJECT_STATE_STATUS, taskProgress } from './presentation.ts';
 	import {
 		projectsShown,
+		NONE_IN,
 		STAGE_NAMES,
+		stageAsked,
 		stageCounts,
+		stageSaid,
 		STAGES,
 		type ProjectQuery,
 		type Stage,
@@ -92,7 +95,7 @@
 	// the history.
 	const asked = (): ProjectQuery => ({
 		q: page.url.searchParams.get('q') ?? '',
-		stage: STAGES.find((s) => s === page.url.searchParams.get('stage')) ?? null,
+		stage: stageAsked(page.url.searchParams.get('stage')),
 	});
 	let query = $state.raw<ProjectQuery>(untrack(asked));
 	afterNavigate(() => {
@@ -101,7 +104,7 @@
 	function ask(change: Partial<ProjectQuery>): void {
 		query = { ...query, ...change };
 		const address = new URLSearchParams(location.search);
-		for (const [name, value] of Object.entries(query))
+		for (const [name, value] of Object.entries({ q: query.q, stage: stageSaid(query.stage) }))
 			if (value) address.set(name, value);
 			else address.delete(name);
 		// oxlint-disable-next-line svelte/no-navigation-without-resolve -- the same path, its query changed
@@ -386,13 +389,13 @@
 					value={query.stage ?? 'all'}
 					onValueChange={(stage) => ask({ stage: stage === 'all' ? null : (stage as Stage) })}
 				>
-					<ToggleGroup.Item value="all">All</ToggleGroup.Item>
 					{#each STAGES as stage (stage)}
 						<ToggleGroup.Item value={stage}
 							>{STAGE_NAMES[stage]}
 							<span class="text-muted-foreground text-xs tabular-nums">{counts[stage]}</span></ToggleGroup.Item
 						>
 					{/each}
+					<ToggleGroup.Item value="all">All</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			</div>
 		{/if}
@@ -414,7 +417,11 @@
 			<Empty.Root variant="card">
 				<Empty.Header>
 					<Empty.Media variant="icon"><SearchX /></Empty.Media>
-					<Empty.Title>No project matches</Empty.Title>
+					<Empty.Title
+						>{query.q.trim() === '' && query.stage !== null
+							? NONE_IN[query.stage]
+							: 'No project matches'}</Empty.Title
+					>
 				</Empty.Header>
 				<Empty.Content
 					><Button size="sm" variant="secondary" onclick={() => ask({ q: '', stage: null })}
@@ -473,7 +480,7 @@
 								<Empty.Media variant="icon"><FolderPlus /></Empty.Media>
 								<Empty.Title>No projects yet</Empty.Title>
 								<Empty.Description>
-									Create one, then send items into it from a dataset's search results or its atlas.
+									Create one, then send items into it from a dataset's search results or its map.
 								</Empty.Description>
 							</Empty.Header>
 							<Empty.Content
@@ -567,7 +574,8 @@
 							{:else}
 								{progress.done.toLocaleString()} of {counted(
 									progress.total,
-									(project.consensus_n ?? 1) > 1 ? 'replica' : 'item',
+									(project.consensus_n ?? 1) > 1 ? 'copy' : 'item',
+									(project.consensus_n ?? 1) > 1 ? 'copies' : 'items',
 								)} finished
 							{/if}
 							{#if project.publish_error && project.state !== 'publish_failed'}

@@ -56,7 +56,7 @@
 	const reason = $derived.by((): string | null => {
 		if (nowhere) return nowhere;
 		if (!mayPublish) return 'Only a manager of the project publishes it.';
-		return canPublish ? null : 'Freeze the project first, so that nothing more is sent to it.';
+		return canPublish ? null : 'Close the labeling first, so that nothing more is sent to it.';
 	});
 
 	const accepted = $derived(listing?.counts['accepted'] ?? 0);

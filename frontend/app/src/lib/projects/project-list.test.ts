@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, ProjectState } from '#lib/api/projects.types.ts';
-import { projectsShown, stageCounts } from './project-list.ts';
+import { projectsShown, stageAsked, stageCounts, stageSaid } from './project-list.ts';
 
 const project = (title: string, state: ProjectState, description = ''): Project =>
 	({ project_id: title, slug: title.toLowerCase(), title, description, state }) as Project;
@@ -25,5 +25,15 @@ describe('the projects shown', () => {
 		expect(titles('pages LETTERS', null)).toEqual(['Letters']);
 		expect(titles('letters', 'archived')).toEqual([]);
 		expect(stageCounts(PROJECTS)).toEqual({ open: 3, published: 1, archived: 1 });
+	});
+
+	it('opens on the open ones, and says any other stage in the address', () => {
+		expect([null, 'all', 'archived', 'sunk'].map(stageAsked)).toEqual([
+			'open',
+			null,
+			'archived',
+			'open',
+		]);
+		expect((['open', null, 'archived'] as const).map(stageSaid)).toEqual([null, 'all', 'archived']);
 	});
 });

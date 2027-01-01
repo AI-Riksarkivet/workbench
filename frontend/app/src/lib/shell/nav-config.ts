@@ -34,6 +34,8 @@ export type PageNavLeaf = {
 	 *  says, on a hover and on the keyboard's focus. It is not the door: the route's own guard refuses regardless, and a
 	 *  disabled row cannot navigate. */
 	unavailable?: string;
+	/** Whether the sidebar lists it; a row left out is still found by "Go to…". Absent: listed. */
+	listed?: boolean;
 };
 
 /** How long the pointer rests on a part of the sidebar before its tooltip opens, in milliseconds, where the tooltip

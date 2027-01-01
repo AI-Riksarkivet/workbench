@@ -41,8 +41,8 @@
 		items={[
 			'The items whose stored vectors are nearest the selected item’s, nearest first.',
 			`Each shows its distance and a bar, fuller the nearer. ${scale.name}: ${scale.means}`,
-			'Choose one to open it in Player and Row. The list stays on the item it was asked of; Nearest to the open item asks again.',
-			'The Atlas rings them and joins them to their item while this tab is in front.',
+			'Choose one to open it in Player and Values. The list stays on the item it was asked of; Nearest to the open item asks again.',
+			'The map rings them and joins them to their item while this tab is in front.',
 		]}
 	/>
 {/snippet}

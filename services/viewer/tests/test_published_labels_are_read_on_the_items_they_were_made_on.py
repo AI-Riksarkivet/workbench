@@ -121,6 +121,20 @@ def test_an_items_labels_are_read_from_the_publish_the_lineage_names_as_the_canv
     assert published["table"] in {table["table"] for table in summary["tables"]}
 
 
+def test_a_namespace_of_published_labels_is_listed_as_one_and_what_they_label_is_not(estate: Estate) -> None:
+    ports = project()
+    publish(estate.lakehouse, ports, [estate.on_page(ports, 0, [_box()])], publish_id=FIRST)
+    (published,) = estate.listed()["publishes"]
+
+    def listed_as_labels(dataset: str) -> bool:
+        answer = estate.viewer.get(f"/api/datasets/{dataset}/summary")
+        assert answer.status_code == 200, answer.text
+        return answer.json()["facts"]["published_labels"]
+
+    assert listed_as_labels(published["table"].rpartition("$")[0])
+    assert not listed_as_labels(PAGES_ID)
+
+
 def test_a_label_is_read_with_its_path_and_a_publish_with_its_projects_classes(estate: Estate) -> None:
     ports = project(classes=[LabelClass(name="vessel", colour="#aa0000", group=True), LabelClass(name="ship", parent="vessel")])
     item = estate.on_page(ports, 0, [_box(), _box("")])

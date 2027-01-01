@@ -8,8 +8,8 @@ import { datasetName } from '#lib/dataset-label.ts';
 export type Facts = NonNullable<OpenedSummary['facts']>;
 
 /** What a dataset is: the media its descriptor says its items are, or a table where nothing describes it (or its
- *  description names neither documents nor items). */
-export const KINDS = ['image', 'video', 'audio', 'text', 'table'] as const;
+ *  description names neither documents nor items), and apart from them the tables that publishes wrote. */
+export const KINDS = ['image', 'video', 'audio', 'text', 'table', 'labels'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Each kind as the filter names many of it. */
@@ -19,9 +19,11 @@ export const KIND_NAMES: Record<Kind, string> = {
 	audio: 'Sound',
 	text: 'Text',
 	table: 'Tables',
+	labels: 'Published labels',
 };
 
-export const kindOf = (facts: Facts): Kind => facts.shown?.kind ?? 'table';
+export const kindOf = (facts: Facts): Kind =>
+	facts.published_labels ? 'labels' : (facts.shown?.kind ?? 'table');
 
 export const rowsOf = (facts: Facts): number =>
 	Object.values(facts.tables).reduce((sum, t) => sum + t.row_count, 0);

@@ -392,9 +392,9 @@
 		items={[
 			'Click a column’s name to sort by it, where Lance can order it; its menu filters by it or hides it.',
 			'Right-click a value to list only the rows holding it, or every other one.',
-			'Filters are met together, and narrow a search, a sort and the nearest rows alike; an Atlas set up lights the rows they find.',
+			'Filters are met together, and narrow a search, a sort and the nearest rows alike; a map set up lights the rows they find.',
 			'Search finds rows by the words of a column with a full-text index, best first.',
-			'Click a row to see it in full in Row, which finds the rows most like it where a vector index is.',
+			'Click a row to see it in full in Values, which finds the rows most like it where a vector index is.',
 			'Download CSV writes the rows listed as they are shown; a text a spreadsheet would run gets an apostrophe before it.',
 		]}
 	/>

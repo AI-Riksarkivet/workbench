@@ -4019,7 +4019,7 @@ for (const item of [
 		await expect(player.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 		await expect(player.getByTestId('viewer-position')).toHaveText(item.position);
 		// The atlas beside it is centred on the item's point, which its ring marks.
-		const atlas = page.getByRole('region', { name: 'Atlas' });
+		const atlas = page.getByRole('region', { name: 'Map' });
 		const map = atlas.getByTestId('atlas-canvas');
 		await expect(map).toHaveAttribute('data-ready', 'true');
 		await expect
@@ -4337,7 +4337,7 @@ test('a reviewer walks the judge’s order: reads what it flagged, finds the fla
 	// The Review tab asks the judge about the items it had not read; the pass starts at the first flagged one.
 	await page.goto('/projects/vetting?tab=review');
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'Judge stand-in-judge: 3 flagged, 1 clear.',
+		'Checked by stand-in-judge: 3 flagged, 1 clear.',
 	);
 	await page.getByTestId('review-start').click();
 	await expect(page).toHaveURL(/\/tasks\/vetting-b\?/);
@@ -5498,7 +5498,7 @@ test('back on the review list after a verdict, the judge is asked only about the
 	// The project's judge fails every ask, so the four items stay unread for the next round to ask about.
 	await page.goto('/projects/appeals?tab=review');
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'The judge is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
+		'The checking model is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
 	);
 	await page.getByTestId('review-start').click();
 	await ready(page);
@@ -5521,7 +5521,7 @@ test('back on the review list after a verdict, the judge is asked only about the
 	await openScreen(page, 'Review');
 
 	await expect(page.getByTestId('review-judge')).toHaveText(
-		'The judge is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
+		'The checking model is unavailable: the model endpoint failed (500): stand-in-failing fails every ask',
 	);
 	await expect(page.getByTestId('review-list').locator(':scope > li')).toHaveCount(3);
 	expect(asked).toHaveLength(3);

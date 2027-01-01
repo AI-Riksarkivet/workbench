@@ -81,7 +81,7 @@ async function throughForms(page: Page, arrived: Locator, timeout?: number): Pro
 }
 
 /** The datasets page, signed in. */
-const signedIn = (page: Page): Locator => page.getByRole('link', { name: /acme\$letters/ });
+const signedIn = (page: Page): Locator => page.getByRole('link', { name: /^Letters\b/ });
 
 /** Arrive at the signed-in page: at an issuer that keeps no session, through its form. */
 async function arrive(issuer: Issuer, page: Page): Promise<void> {
@@ -261,7 +261,7 @@ for (const issuer of ['keycloak', 'dex', 'dex-sessions'] as const) {
 			await page.goto('/datasets');
 			await arrive(issuer, page);
 			await expect.poll(() => grantsOf(page, who), { timeout: 15_000 }).toContain('refresh_token');
-			await page.getByRole('link', { name: /acme\$letters/ }).click();
+			await page.getByRole('link', { name: /^Letters\b/ }).click();
 			await expect(page.getByRole('region', { name: 'Results' })).toBeVisible();
 			expect(
 				(await grantsOf(page, who)).filter((grant) => grant === 'authorization_code'),
@@ -551,7 +551,7 @@ for (const issuer of ['keycloak', 'dex'] as const)
 		// The page's own reads, its covers' among them, are the ones before the prompt.
 		const before = reads.length;
 		// A read the page sends from now on carries no token.
-		await other.getByRole('link', { name: /acme\$letters/ }).click();
+		await other.getByRole('link', { name: /^Letters\b/ }).click();
 		await expect.poll(() => reads.length).toBeGreaterThan(before);
 		expect(reads.slice(0, before).every((authorization) => authorization !== undefined)).toBe(true);
 		expect(reads.slice(before)).toEqual(reads.slice(before).map(() => undefined));
@@ -628,7 +628,7 @@ for (const refresh of ['answered', 'refused'] as const)
 		});
 		// The session's own timer asks for the renewal when its token nears its end.
 		await held;
-		const dataset = other.getByRole('link', { name: /acme\$letters/ });
+		const dataset = other.getByRole('link', { name: /^Letters\b/ });
 		// Refused: a read starts now and waits on the renewal: the signer marks the page's timeline when it does
 		// (`SIGNER_WAITS` in auth.svelte.ts), and the sign-out is written only once it has.
 		if (refresh === 'refused') {

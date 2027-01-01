@@ -26,6 +26,7 @@ import lance
 import pyarrow as pa
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
+from workbench import published_labels
 from workbench.lancekit.blobs import is_blob_field
 
 
@@ -175,6 +176,8 @@ class TableInfo(BaseModel):
     #: A vector column's source column, as LanceDB's ``embedding_functions`` schema key names it: a hint a writer may
     #: have left, never a fact Lance states.
     embedding_sources: dict[str, str] = {}
+    #: Whether its own schema says it is a table of published labels (`workbench.published_labels`).
+    published_labels: bool = False
 
     @property
     def at(self) -> TableAt:
@@ -311,4 +314,5 @@ def dataset_info(ds: lance.LanceDataset, name: str) -> TableInfo:
         indexes=[_index_info(ix, live) for ix in ds.describe_indices() if not ix.name.startswith(_LANCES_OWN)],
         primary_key=_primary_key(schema),
         embedding_sources=_embedding_sources(schema),
+        published_labels=published_labels.about(schema.metadata) is not None,
     )

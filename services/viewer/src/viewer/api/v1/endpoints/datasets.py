@@ -124,6 +124,9 @@ class ListedFacts(BaseModel):
     unreadable: dict[str, str] = Field(default_factory=dict)
     #: What its descriptor says it is; ``None`` for a plain table.
     shown: ListedShown | None = None
+    #: Whether every table of it is one a publish wrote (`workbench.published_labels`): it holds labels of other datasets'
+    #: items, and is listed apart from them.
+    published_labels: bool = False
 
 
 class DatasetSummary(BaseModel):
@@ -223,6 +226,7 @@ def _facts(descriptor: DatasetDescriptor) -> ListedFacts:
         problem=descriptor.problem,
         unreadable=descriptor.unreadable,
         shown=_shown(descriptor),
+        published_labels=bool(descriptor.tables) and all(info.published_labels for info in descriptor.tables.values()),
     )
 
 

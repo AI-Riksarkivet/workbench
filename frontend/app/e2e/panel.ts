@@ -10,6 +10,12 @@ export const toolbar = (page: Page, panel: string): Locator =>
 export const footer = (page: Page, panel: string): Locator =>
 	page.getByRole('group', { name: `${panel} footer` });
 
+/** Open `panel` from the dock's own menu, which offers every panel, those the sidebar does not list included. */
+export async function openPanel(page: Page, panel: string): Promise<void> {
+	await page.getByRole('button', { name: 'Open a panel' }).last().click();
+	await page.getByRole('menuitem', { name: panel, exact: true }).click();
+}
+
 /** The toolbar's groups, by the names the frame gives them. */
 const SLOTS = ['Search', 'Scope', 'Filters', 'View', 'More'];
 

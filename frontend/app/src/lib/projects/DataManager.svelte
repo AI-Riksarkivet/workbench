@@ -520,10 +520,10 @@
 	function replicaLabel(task: TaskDetail): string | null {
 		if (!task.replica_of) return null;
 		const k = /-r(\d+)$/.exec(task.task_id)?.[1];
-		return k ? `Replica ${k}/${consensusN}` : `Replica of ${task.replica_of}`;
+		return k ? `Copy ${k} of ${consensusN}` : `Copy of ${task.replica_of}`;
 	}
 	// What a row is: an item, or on a consensus project one of an item's replicas, each its own task and its own count.
-	const rows = $derived(consensusN > 1 ? 'replicas' : 'items');
+	const rows = $derived(consensusN > 1 ? 'copies' : 'items');
 	const day = (iso: string | null | undefined): string => (iso ? formatDay(iso) : '');
 
 	// The table, sorted and paged by the annotator: TanStack renders one page and reports what the person asked for.
@@ -1155,7 +1155,7 @@
 					<Empty.Media variant="icon"><Inbox /></Empty.Media>
 					<Empty.Title>No items yet</Empty.Title>
 					<Empty.Description
-						>Send items in from a dataset's search results, its atlas or a page of its rows.</Empty.Description
+						>Send items in from a dataset's search results, its map or a page of its rows.</Empty.Description
 					>
 				</Empty.Header>
 				<Empty.Content

@@ -57,7 +57,7 @@ _Lives in_: `viewer.services.plain_rows`; the Rows and Row panels; `#lib/plain`.
 _Avoid_: raw table, unstamped dataset
 
 **Set-up**:
-A person's choice of a plain table's columns for its Atlas, Graph or Tree, confirmed before anything is drawn and kept
+A person's choice of a plain table's columns for its Map, Graph or Tree, confirmed before anything is drawn and kept
 in a saved view. It writes nothing to the source.
 _Lives in_: `viewer.services.derived_views`; `#lib/plain/SetupForm.svelte`.
 _Avoid_: config, mapping
@@ -76,11 +76,28 @@ _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
 One view inside the dock, of one of three things: every item of the dataset (Results, called Rows on a plain table,
-Atlas, Graph, Tree), the item selected (Player, Row, Similar), or the tables behind them (Query, Schema, Load times).
-The sidebar and the dock's menu list them under those headings, each said to be for something. A panel the dataset cannot
+Map, Graph, Tree), the item selected (Player, Values, Similar), or the tables behind them (Query, Schema, Load times).
+The dock's menu lists every one under those headings, each said to be for something; the sidebar lists the views of all
+items and of the tables, since the others open with what they show. A panel the dataset cannot
 feed is offered disabled with its reason.
 _Lives in_: `PANELS` in `#lib/dock/layout.ts`, `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
+
+**Map**:
+The panel that draws every item as a point, near the items it is like. In the code, the addresses and the descriptor it is
+the _atlas_.
+_Lives in_: `@workbench/atlas`; `#lib/atlas/DatasetMap.svelte`; `services/viewer`'s `/api/atlas` doors.
+_Avoid_: atlas (on a screen), embedding view, scatter plot
+
+**Group** (a map's):
+Items a map's own column puts together, drawn in one colour. One whose column holds only a number is called by it, "Group 2".
+_Lives in_: `frontend/packages/atlas/src/atlas-names.ts`; the descriptor's `atlas_cluster`.
+_Avoid_: cluster (on a screen), topic (a topic has a name of its own and a place in a tree)
+
+**Values**:
+The panel that lists every column of the item selected, with its type and its value. In the code it is the _row_ panel.
+_Lives in_: `#lib/dock/panels/RowPanel.svelte`.
+_Avoid_: Row (one letter from Rows, which lists a plain table's rows), details
 
 **Expansion**:
 The neighbours of a graph's node added to the graph drawn, in place, by expanding the node; collapsing it takes them away.
@@ -96,22 +113,22 @@ _Avoid_: graph config, clip, chunk (a passage)
 
 **Filter**:
 What an item, or a plain table's row, must meet to be listed or lit: a column, an operator its type offers and a value.
-A dataset has one set of them, shared by its Results and its Atlas (a plain table's Rows and Atlas); a topic chosen in
-the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Atlas lights all of them.
+A dataset has one set of them, shared by its Results and its Map (a plain table's Rows and Map); a topic chosen in
+the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Map lights all of them.
 What is selected, on the map or by the graph or a query, is narrowed by them too.
 _Lives in_: `workbench.lancekit.row_filters`, `viewer.services.matches`; `#lib/explore/filters`, `#lib/atlas/lit.svelte.ts`.
 _Avoid_: where clause, facet, query (what the Query panel asks)
 
 **Graph selection**:
 The rows one or several of a graph's nodes are mentioned in (an entity picked, what an expansion added, a node and its
-neighbours, a path followed), listed as the results in place of a search, lit in the Atlas and sent to a project like any others.
+neighbours, a path followed), listed as the results in place of a search, lit in the Map and sent to a project like any others.
 _Lives in_: `explore.mapSelection`; `POST /api/graph/rows`.
 _Avoid_: entity filter
 
 **Inspector**:
-The Player, Row and Similar panels as the tabs of one group, which opens on the right when something is selected, closes
+The Player, Values and Similar panels as the tabs of one group, which opens on the right when something is selected, closes
 by its own button and is put away while nothing is: the item's media, its row's values with their types, and the items
-nearest it (where the dataset declares vectors to compare by). A plain table's is Row alone.
+nearest it (where the dataset declares vectors to compare by). A plain table's is Values alone.
 _Lives in_: `INSPECTOR` and `inspect` in `#lib/dock/layout.ts`.
 _Avoid_: details, preview, sidebar
 
@@ -211,8 +228,8 @@ _Lives in_: `annotator.projects.models.AnnotationProject`; `/projects/[project]`
 _Avoid_: job, campaign
 
 **Project state**:
-Where a project stands: draft, labeling, frozen, publishing, published, publish failed, archived. Items are sent only
-in draft or labeling; a publish starts only from frozen (or after a failed one).
+Where a project stands: draft, labeling, labeling closed (`frozen` in the code), publishing, published, publish failed,
+archived. Items are sent only in draft or labeling; a publish starts only once labeling is closed (or after a failed one).
 _Lives in_: `annotator.projects.machines.PROJECT_EDGES`.
 
 **Role**:
@@ -283,9 +300,9 @@ _Avoid_: timeout, reservation
 
 **Replica**:
 One of the copies of an item a consensus project sends, each labelled by a different person, who never sees a sibling's
-work.
+work. A screen says "Copy 1 of 2"; the code and its doors say replica.
 _Lives in_: a task's `replica_of`; `Task.holders`.
-_Avoid_: copy, duplicate
+_Avoid_: duplicate; replica on a screen
 
 **Consensus**:
 A project's rule that each item is labelled independently by several people (its replicas, 1 to 5), after which a
@@ -369,8 +386,8 @@ _Avoid_: checkpoint, run
 
 **Judge**:
 A model that assesses labels people made on an item and flags the ones it disagrees with, for a reviewer. It decides
-nothing: a reviewer accepts or sends back.
-_Avoid_: AI reviewer, auto-review, validator
+nothing: a reviewer accepts or sends back. A screen calls it the _checking model_.
+_Avoid_: judge on a screen, AI reviewer, auto-review, validator
 
 **Sampling**:
 Choosing which items are labelled next, or which items enter a project at all, by a strategy a project sets: the items
@@ -441,10 +458,11 @@ _Lives in_: the `accept`, `fix_and_accept` and `request_changes` events; `VERDIC
 _Avoid_: request changes and "Accept with my fixes" (both shown in the UI today; renames to make), approve, reject
 
 **Publish**:
-Writing a frozen project's accepted work out of the workbench, once, as a whole. Today the one target is a table in the
+Writing a project's accepted work out of the workbench, once its labeling is closed, as a whole. Today the one target is a table in the
 lakehouse, written as the workbench's own client into `annotations$<organisation>` (the organisation's namespace of the
 deployment's publish warehouse, ADR 0038), a new table each time, in keyed batches; a Lance table on S3 and export files are wanted too. Its columns are
-`docs/PUBLISHED-LABELS.md`. Explore shows an item's published labels in the Player.
+`docs/PUBLISHED-LABELS.md`. Explore shows an item's published labels in the Player, and the datasets page
+lists the tables publishes wrote under "Published labels", apart from the datasets.
 _Lives in_: `annotator.projects.lakehouse.PublishRunner`; the Publish tab; ADR 0013.
 _Avoid_: export (one of the targets), sync, promote
 

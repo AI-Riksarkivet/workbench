@@ -1,5 +1,5 @@
 <script lang="ts">
-	// One dataset of the gallery, as a card with its cover or as a line of the list: what it is called and its id, how much
+	// One dataset of the gallery, as a card with its cover or as a line of the list: what it is called, its id the tooltip, how much
 	// it holds, and what it can show. The whole of it is one link to its page, whose name says everything the card shows
 	// in words, what is wrong included; the mark that opens what is wrong stands beside the link, not in it, as does the
 	// button that asks again for a dataset whose read was not answered. That is a passing failure and is said as one, "not
@@ -11,6 +11,7 @@
 		Image as ImageIcon,
 		AudioLines,
 		Table2,
+		Tags,
 		TextInitial,
 	} from '@lucide/svelte';
 	import { tick } from 'svelte';
@@ -54,6 +55,7 @@
 		audio: { name: 'Sound', icon: AudioLines },
 		text: { name: 'Text', icon: TextInitial },
 		table: { name: 'Table', icon: Table2 },
+		labels: { name: 'Published labels', icon: Tags },
 	};
 
 	/** The waits before the card asks again by itself, a service's own failure or a read cut at its deadline: a dropped
@@ -174,11 +176,9 @@
 			<span class="flex min-w-0 flex-col gap-0.5 px-3 pt-2.5 pb-3">
 				<!-- Room at the right for the mark of what is wrong, which stands beside the name: over the cover it hid what
 				     the cover says. -->
-				<span class={['truncate text-base font-medium', facts && wrong && 'pr-8']}
-					>{@render called()}</span
-				>
-				<span class="text-muted-foreground truncate font-mono text-xs" title={dataset.id}
-					>{dataset.id}</span
+				<span
+					class={['truncate text-base font-medium', facts && wrong && 'pr-8']}
+					title={dataset.id}>{@render called()}</span
 				>
 				<span
 					class="text-muted-foreground mt-2 flex h-4 items-center justify-between gap-3 text-xs"
@@ -209,10 +209,8 @@
 			class="hover:bg-accent focus-visible:ring-ring grid h-11 grid-cols-[1rem_minmax(0,1fr)_minmax(0,1.4fr)_13rem_7rem_1.5rem] items-center gap-4 px-3 text-sm transition-colors duration-(--duration-fast) outline-none focus-visible:ring-2 focus-visible:ring-inset"
 		>
 			<Icon class="text-muted-foreground size-4" aria-hidden="true" />
-			<span class="truncate">{@render called()}</span>
-			<span class="text-muted-foreground truncate font-mono text-xs" title={dataset.id}
-				>{dataset.id}</span
-			>
+			<span class="truncate" title={dataset.id}>{@render called()}</span>
+			<span class="text-muted-foreground truncate text-xs">{dataset.tables.join(', ')}</span>
 			<span class="text-muted-foreground truncate text-xs">{@render amounts()}</span>
 			<span class="text-muted-foreground flex items-center gap-2">{@render shows()}</span>
 		</a>

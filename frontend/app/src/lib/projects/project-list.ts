@@ -11,6 +11,13 @@ export const STAGE_NAMES: Record<Stage, string> = {
 	archived: 'Archived',
 };
 
+/** What the page says where no project is that far. */
+export const NONE_IN: Record<Stage, string> = {
+	open: 'No project is open now',
+	published: 'No project is published yet',
+	archived: 'No project is archived',
+};
+
 const stageOf = (state: ProjectState): Stage =>
 	state === 'published' || state === 'archived' ? state : 'open';
 
@@ -19,6 +26,17 @@ export function stageCounts(projects: readonly Project[]): Record<Stage, number>
 	for (const { state } of projects) out[stageOf(state)] += 1;
 	return out;
 }
+
+/** The address's word for every stage: with no word the page shows the open ones, which are what a reader comes for. */
+const EVERY = 'all';
+
+/** The stage `said` (`?stage=`) asks for; null is any. */
+export const stageAsked = (said: string | null): Stage | null =>
+	said === EVERY ? null : (STAGES.find((stage) => stage === said) ?? 'open');
+
+/** `stage` as the address says it, the open ones with no word. */
+export const stageSaid = (stage: Stage | null): string | null =>
+	stage === null ? EVERY : stage === 'open' ? null : stage;
 
 /** What the page is asked to show; a null stage is any. */
 export interface ProjectQuery {

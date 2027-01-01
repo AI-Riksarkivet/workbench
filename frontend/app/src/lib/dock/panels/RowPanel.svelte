@@ -179,7 +179,7 @@
 {/snippet}
 
 <PanelFrame
-	name="Row"
+	name="Values"
 	scope={opened ? scope : undefined}
 	more={read ? more : undefined}
 	footer={read

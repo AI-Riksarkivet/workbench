@@ -455,7 +455,7 @@ describe('the describe form', () => {
 		expect(lost({ ...before, 'search.body': null, 'search.time': null })).toEqual(['atlas.sound']);
 	});
 
-	it('places the items by two columns named together, and takes the atlas away with either', () => {
+	it('places the items by two columns named together, and takes the map away with either', () => {
 		const roles = [
 			'search.atlas_x',
 			'search.atlas_y',
@@ -478,17 +478,17 @@ describe('the describe form', () => {
 			['caption'],
 		);
 
-		expect(missing(across)).toEqual([{ path: 'search.atlas_y', title: 'Atlas y' }]);
+		expect(missing(across)).toEqual([{ path: 'search.atlas_y', title: 'Map y' }]);
 		for (const beside of [
 			answer(frames, 'search.atlas_cluster', 'chunk_id'),
 			answer(frames, 'search.atlas_topics', ['caption']),
 		])
 			expect(missing(beside)).toEqual([
-				{ path: 'search.atlas_x', title: 'Atlas x' },
-				{ path: 'search.atlas_y', title: 'Atlas y' },
+				{ path: 'search.atlas_x', title: 'Map x' },
+				{ path: 'search.atlas_y', title: 'Map y' },
 			]);
 		expect(missing(answer(across, 'search.atlas_y', 'chunk_id'))).toEqual([
-			{ path: 'search.atlas_y', title: 'Atlas y, a column other than its x' },
+			{ path: 'search.atlas_y', title: 'Map y, a column other than its x' },
 		]);
 		expect([missing(frames), missing(placed), missing(grouped)]).toEqual([[], [], []]);
 		expect(requestBody(FILMS, answer(grouped, 'search.atlas_x', null)).answers).toMatchObject(
@@ -515,14 +515,14 @@ describe('the describe form', () => {
 		]);
 	});
 
-	it('says once that no atlas fits, and nothing where one is found by its columns’ names', () => {
+	it('says once that no map fits, and nothing where one is found by its columns’ names', () => {
 		const said = (suggestion: typeof FILMS) =>
 			describeForm(suggestion, { search: 'chunks' })
-				.fields.filter((f) => /atlas/i.test(f.title) && f.path !== 'search.atlas_topics')
+				.fields.filter((f) => /^map/i.test(f.title) && f.path !== 'search.atlas_topics')
 				.map((f) => [f.title, f.state]);
 
-		expect(said(FILMS)).toEqual([['Atlas atlas', 'stated']]);
-		expect(said({ ...FILMS, atlas: [] })).toEqual([['Atlas', 'absent']]);
+		expect(said(FILMS)).toEqual([['Map atlas', 'stated']]);
+		expect(said({ ...FILMS, atlas: [] })).toEqual([['Map', 'absent']]);
 	});
 
 	it('says that no column of the table is a key, and waits for another table of items', () => {

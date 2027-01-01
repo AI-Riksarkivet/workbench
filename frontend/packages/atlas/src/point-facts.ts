@@ -1,5 +1,5 @@
 /** What the points themselves say of one of them, for the card beside the pointer. */
-import { saidOf, type GroupName } from './atlas-names.ts';
+import { saidOf, unnamed, type GroupName } from './atlas-names.ts';
 import type { ColorBy } from './atlas-state.svelte.ts';
 import type { Points } from './points.ts';
 
@@ -51,6 +51,5 @@ export function pointFacts(
 /** The cluster `id` as a line of its own says it. */
 function clusterOf(id: number | undefined, names: ReadonlyMap<number, GroupName>): string | null {
 	if (id === undefined || id < 0) return null;
-	const said = saidOf(names.get(id) ?? { text: `#${id}`, number: null });
-	return said.startsWith('cluster #') ? `C${said.slice(1)}` : said;
+	return saidOf(names.get(id) ?? unnamed(id));
 }

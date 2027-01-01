@@ -363,7 +363,7 @@ NO_TEXT = "the column text, was not in chunks"
             "chunks.atlas_y",
             None,
             "atlas",
-            {"search.atlas_y": "the y column of the atlas, atlas_y, was not in chunks"},
+            {"search.atlas_y": "the y column of the map, atlas_y, was not in chunks"},
             id="a point's y gone",
         ),
         pytest.param(
@@ -371,7 +371,7 @@ NO_TEXT = "the column text, was not in chunks"
             "chunks.atlas_x",
             "'east'",
             "atlas",
-            {"search.atlas_x": "the x column of the atlas, atlas_x, held text, not numbers"},
+            {"search.atlas_x": "the x column of the map, atlas_x, held text, not numbers"},
             id="a point's x a text",
         ),
         pytest.param(
@@ -379,7 +379,7 @@ NO_TEXT = "the column text, was not in chunks"
             "chunks.atlas_cluster",
             "[1]",
             None,
-            {"search.atlas_cluster": "the cluster column of the atlas, atlas_cluster, held lists, not whole numbers"},
+            {"search.atlas_cluster": "the cluster column of the map, atlas_cluster, held lists, not whole numbers"},
             id="a point's group a list",
         ),
         pytest.param(

@@ -212,7 +212,7 @@ test('a plain table read as of an older version keeps the reader’s sort and op
 	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
 	await expect(sorted).toHaveAttribute('aria-sort', 'ascending');
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('salt in the harbour');
 
 	const { history } = await openHistory(page, 'observations');

@@ -275,9 +275,7 @@ export function similarGate(
 /** Why a dataset draws no atlas, said where the Atlas is named: its own columns are "its x column". */
 function atlasLost(view: Pick<PanelCapabilities, 'whyWithout'>): string | null {
 	const why = view.whyWithout('atlas.', 'search.atlas_');
-	return (
-		why?.replace(/(^|; )the (x|y|cluster) column of the atlas, /g, '$1its $2 column, ') ?? null
-	);
+	return why?.replace(/(^|; )the (x|y|cluster) column of the map, /g, '$1its $2 column, ') ?? null;
 }
 
 /**
@@ -307,9 +305,9 @@ export function panelGates(
 	const query = tables === 0 ? 'none of this dataset’s tables could be opened' : null;
 	if (plain) {
 		const player =
-			'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound';
+			'nothing describes this table’s media to a player, and Values shows a row’s own pictures and sound';
 		const neighbours =
-			'nothing names an item of this table, and Row’s Similar rows lists the rows nearest one';
+			'nothing names an item of this table, and the Similar rows of Values lists the rows nearest one';
 		return {
 			results: null,
 			player,
@@ -348,7 +346,7 @@ export function panelGates(
 		atlas: atlas
 			? null
 			: (atlasLost(view) ??
-				`this dataset’s description names no x and y columns for an atlas${view.atlasSpaces.length === 0 ? '' : ' of the table in view'}`),
+				`this dataset’s description names no x and y columns for a map${view.atlasSpaces.length === 0 ? '' : ' of the table in view'}`),
 		graph: graphGate(view),
 		// The schema, not whether the hierarchy has been computed: a declared tree that is not built yet
 		// opens, and its panel says none has been written.
@@ -390,11 +388,11 @@ export function nothingListed(
 ): string {
 	const ways = [
 		...(view.searchModes.length > 0 ? ['search'] : []),
-		...(view.atlasSpaces.length > 0 ? ['select a region of the atlas'] : []),
+		...(view.atlasSpaces.length > 0 ? ['select a region of the map'] : []),
 	];
 	if (ways.length === 0) {
 		const why = view.whyWithout('search.fts', 'vectors.', 'atlas.', 'search.atlas_');
-		return `None of its items can be listed to send: ${why ?? 'its description names nothing to search, and no atlas'}.`;
+		return `None of its items can be listed to send: ${why ?? 'its description names nothing to search, and no map'}.`;
 	}
 	const first = ways.join(', or ');
 	return `${first.charAt(0).toUpperCase()}${first.slice(1)}, then send what is listed to a project.`;

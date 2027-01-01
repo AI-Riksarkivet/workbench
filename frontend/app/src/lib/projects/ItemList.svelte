@@ -57,7 +57,7 @@
 		return (row && view ? itemName(view, row) : null) ?? task.source.keys[0] ?? task.task_id;
 	}
 	const replica = (task: TaskDetail): string | null =>
-		task.replica_of ? `Replica ${/-r(\d+)$/.exec(task.task_id)?.[1] ?? '?'}/${consensusN}` : null;
+		task.replica_of ? `Copy ${/-r(\d+)$/.exec(task.task_id)?.[1] ?? '?'} of ${consensusN}` : null;
 </script>
 
 {#if tasks.length === 0}

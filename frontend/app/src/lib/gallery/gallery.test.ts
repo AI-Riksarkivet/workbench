@@ -16,6 +16,7 @@ const facts = (rows: Record<string, number>, over: Partial<Facts> = {}): Facts =
 	capabilities: [],
 	problem: null,
 	unreadable: {},
+	published_labels: false,
 	shown: null,
 	...over,
 });
@@ -97,6 +98,11 @@ describe('datasets of one name', () => {
 				'demo~corpus': 'Demo',
 			},
 		);
+		// A source and its namespace of one name say it once.
+		expect(apart('lake~workbench-demo$demo$corpus', 'demo~demo$corpus')).toEqual({
+			'lake~workbench-demo$demo$corpus': 'Workbench demo / Demo',
+			'demo~demo$corpus': 'Demo',
+		});
 	});
 });
 

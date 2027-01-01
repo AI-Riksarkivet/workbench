@@ -67,6 +67,8 @@ export interface DatasetRows {
 			about: string;
 			icon: IconComponent;
 			unavailable: string | null;
+			/** Whether the sidebar lists it (`isPlace`); "Go to…" finds every one. */
+			place: boolean;
 		}[];
 	}[];
 	/** The panels in front now: each tab group's active tab (`shownPanels`), so several are marked at once, each by
@@ -151,6 +153,7 @@ function panelRows(link: (path: string) => string, rows: DatasetRows): PageNavRo
 				current: 'true',
 				mark: 'quiet',
 				icon: panel.icon,
+				listed: panel.place,
 				...(panel.unavailable === null ? {} : { unavailable: panel.unavailable }),
 			})),
 		})),

@@ -292,7 +292,7 @@
 
 	/** What the items were listed by, as the dialog says it. */
 	const FROM = {
-		atlas: 'the atlas selection',
+		atlas: 'the map selection',
 		graph: 'the graph selection',
 		query: 'the items of the query’s answer',
 		rows: 'the rows listed',

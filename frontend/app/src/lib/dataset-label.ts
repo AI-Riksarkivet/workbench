@@ -36,7 +36,9 @@ export function toldApart(listed: readonly { id: string; name: string }[]): Map<
 		const ways = same.map(({ id }) => {
 			const { source, namespace } = datasetParts(id);
 			const above = namespace?.split('$').slice(0, -1) ?? [];
-			return { id, way: [...(source === null ? [] : [source]), ...above].map(inWords) };
+			const way = [...(source === null ? [] : [source]), ...above].map(inWords);
+			// A source and a namespace in it of one name say it once.
+			return { id, way: way.filter((step, i) => step !== way[i - 1]) };
 		});
 		for (const { id, way } of ways) {
 			const upTo = (steps: number, of: string[]): string => of.slice(-steps).join(' / ');

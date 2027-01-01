@@ -59,6 +59,7 @@
 		inspecting,
 		isInspector,
 		isPanelId,
+		isPlace,
 		panelGroups,
 		putAway,
 		rearranged,
@@ -307,6 +308,7 @@
 						...panel,
 						icon: PANEL_ICONS[panel.id],
 						unavailable: gates[panel.id],
+						place: isPlace(panel.id),
 					})),
 				}));
 			},

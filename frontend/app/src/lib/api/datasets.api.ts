@@ -45,6 +45,8 @@ const ListedFacts = v.object({
 	unreadable: v.record(v.string(), v.string()),
 	/** What its descriptor says it is: the media its items are, the documents' column its pictures are signed by where
 	 *  it has any, and whether it has an atlas; null for a plain table. */
+	/** Whether every table of it is one a publish wrote: the labels of other datasets' items. */
+	published_labels: v.boolean(),
 	shown: v.nullable(
 		v.object({
 			kind: v.nullable(v.picklist(['image', 'audio', 'video', 'text'])),

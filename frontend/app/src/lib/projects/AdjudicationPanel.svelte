@@ -97,8 +97,8 @@
 			<h3 class="text-lg">Adjudication</h3>
 			<p class="text-muted-foreground text-xs">
 				Pick the canonical replica per group: the pick is kept on the project with your name. Every
-				replica still publishes, and the published table does not say which was picked. Only
-				accepted work can be canonical.
+				copy still publishes, and the published table does not say which was picked. Only accepted
+				work can be canonical.
 			</p>
 		</div>
 		{#if notice}
@@ -108,14 +108,15 @@
 			<p class="text-warning-ink text-xs" role="status">
 				Shown here, in item order: the first {tasks.length.toLocaleString()} of {counted(
 					listing?.matched ?? 0,
-					'replica',
+					'copy',
+					'copies',
 				)}.
 			</p>
 		{/if}
 		{#each groups as { group, members } (group)}
 			{@const current = adjudications[group]}
 			<div class="flex flex-col gap-1.5 border-t pt-2 first:border-t-0 first:pt-0">
-				<span class="text-muted-foreground font-mono text-xs" title="replica group {group}"
+				<span class="text-muted-foreground font-mono text-xs" title="The copies of item {group}"
 					>{group}</span
 				>
 				{#each members as member (member.task_id)}

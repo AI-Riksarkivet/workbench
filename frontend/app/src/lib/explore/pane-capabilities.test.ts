@@ -261,7 +261,7 @@ describe('the view panels follow what the dataset declares', () => {
 		expect(why(closed, 'graph')).toMatch(/dataset declares no knowledge graph/);
 		expect(why(closed, 'tree')).toMatch(/topic/);
 		expect(why(closed, 'atlas')).toBe(
-			'this dataset’s description names no x and y columns for an atlas',
+			'this dataset’s description names no x and y columns for a map',
 		);
 		expect(why(panelGates(stamped({ graph: GRAPH })), 'graph')).toBeNull();
 	});
@@ -270,8 +270,8 @@ describe('the view panels follow what the dataset declares', () => {
 		const lost = {
 			graph: 'the name of Ship, the column name, is not in ships',
 			topics: 'the topic tree, the column tree, holds text, not JSON',
-			'atlas.map': 'the atlas "map" is read from points, which is not in this dataset',
-			'search.atlas_x': 'the x column of the atlas, east, is not in items',
+			'atlas.map': 'the map "map" is read from points, which is not in this dataset',
+			'search.atlas_x': 'the x column of the map, east, is not in items',
 			'vectors.items.v': 'the vectors, the column v, are not in items',
 			embeddings: 'items are compared by the column v, which holds text, not vectors',
 			'search.title': 'the title, the column name, is not in items',
@@ -296,7 +296,7 @@ describe('the view panels follow what the dataset declares', () => {
 		const lost = {
 			'search.fts': 'the searched text, the column text, is not in items',
 			'search.body': 'the body text, the column text, is not in items',
-			'search.atlas_x': 'the x column of the atlas, east, is not in items',
+			'search.atlas_x': 'the x column of the map, east, is not in items',
 		};
 		expect([
 			nothingListed(stamped({ search, atlas: [ATLAS_SPACE] })),
@@ -304,9 +304,9 @@ describe('the view panels follow what the dataset declares', () => {
 			nothingListed(stamped({ search: none, atlas: [ATLAS_SPACE] }, lost)),
 			nothingListed(stamped({ search: none }, lost)),
 		]).toEqual([
-			'Search, or select a region of the atlas, then send what is listed to a project.',
+			'Search, or select a region of the map, then send what is listed to a project.',
 			'Search, then send what is listed to a project.',
-			'Select a region of the atlas, then send what is listed to a project.',
+			'Select a region of the map, then send what is listed to a project.',
 			`None of its items can be listed to send: ${lost['search.fts']}; ${lost['search.atlas_x']}.`,
 		]);
 	});
@@ -327,7 +327,7 @@ describe('the view panels follow what the dataset declares', () => {
 	});
 });
 
-describe('the atlas follows the table in view', () => {
+describe('the map follows the table in view', () => {
 	const spaceOn = (table: string) => ({ ...ATLAS_SPACE, table });
 
 	it('opens when a space is bound to that table, or to any table when none is chosen', () => {
@@ -343,7 +343,7 @@ describe('the atlas follows the table in view', () => {
 		const entries = panelGates(stamped({ atlas: [spaceOn('pages')] }), { rowTable: 'lines' });
 		expect(openable(entries)).not.toContain('atlas');
 		expect(why(entries, 'atlas')).toBe(
-			'this dataset’s description names no x and y columns for an atlas of the table in view',
+			'this dataset’s description names no x and y columns for a map of the table in view',
 		);
 	});
 
@@ -391,7 +391,7 @@ describe('a dataset shown as a plain table', () => {
 		});
 		// Its rows and one of them are shown; nothing says what of them a player would play.
 		expect([gates.results, gates.row]).toEqual([null, null]);
-		expect(gates.player).toMatch(/Row shows a row’s own pictures and sound/);
+		expect(gates.player).toMatch(/Values shows a row’s own pictures and sound/);
 		expect(gates.atlas).toBe(
 			'a point is placed by two numeric columns or one vector column, and this table has one numeric column',
 		);

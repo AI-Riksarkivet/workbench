@@ -9,5 +9,5 @@
 
 <label class="flex items-center gap-2 text-sm" data-testid="send-back-judge">
 	<Checkbox bind:checked={agreed} />
-	{count === 1 ? "The judge's flag was right" : `The judge's flags on ${count} items were right`}
+	{count === 1 ? 'The checking model was right' : `The checking model was right on ${count} items`}
 </label>

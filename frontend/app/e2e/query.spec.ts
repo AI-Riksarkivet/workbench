@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
 import { callsOf, expect, person, signIn, test } from './session';
-import { footer, openMore, shown, toolbar } from './panel';
+import { footer, openMore, openPanel, shown, toolbar } from './panel';
 import { popOut } from './popout';
 import { EXPLORE, rail, switchTo } from './rail';
 import { BIG, FOREVER, NONE } from './mock-query';
@@ -70,7 +70,7 @@ test('the panel opens on a query made of the dataset’s own tables, which Ctrl+
 	);
 	await page.keyboard.press('Escape');
 
-	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	await openPanel(page, 'Load times');
 	await expect(page.getByRole('button', { name: 'What Query read' })).toBeVisible();
 	await expect(shown(page, 'Load times')).toHaveText(/^\d+ loads$/);
 });
@@ -227,7 +227,7 @@ test('a running query shows how long it has run, and Cancel ends its request, wh
 	await expect(panel(page)).toContainText('No row answers this query');
 	await expect(shown(page, 'Query')).toHaveText('0 rows');
 
-	await rail(page).getByRole('link', { name: 'Load times', exact: true }).click();
+	await openPanel(page, 'Load times');
 	const loads = page.getByRole('table', { name: 'What this page loaded' });
 	const plain = await loads
 		.getByText('From the tables’ metadata, no row read')

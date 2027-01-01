@@ -228,7 +228,7 @@ describe('a dataset page’s link', () => {
 	it('leaves out a set-up it cannot read, or one too long for a link, and says why', () => {
 		const unreadable = readDockLink(new URLSearchParams('ax=east&ac=kind&gs=sideways&gf=a&gt=b'));
 		expect(unreadable.setups).toEqual({});
-		expect(unreadable.setupProblem).toMatch(/atlas set-up is not one.*graph set-up is not one/);
+		expect(unreadable.setupProblem).toMatch(/map set-up is not one.*graph set-up is not one/);
 		const long = readDockLink(
 			new URLSearchParams({
 				av: 'v'.repeat(250),

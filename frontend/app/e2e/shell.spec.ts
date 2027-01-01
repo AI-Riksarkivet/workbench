@@ -12,7 +12,7 @@ import {
 	slid,
 	toggleRail,
 } from './rail';
-import { footer, toolbar } from './panel';
+import { footer, openPanel, toolbar } from './panel';
 
 // The app's shell on the built app: its one navigation, the rail, and how it follows where the reader is. Run in the
 // `webgpu` project (`playwright.config.ts`), Chromium's new headless mode, where page transitions run as in a person's
@@ -100,15 +100,18 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await expect(switcher).toHaveAttribute('title', 'lake~acme$letters');
 	// The panels under what they are of, each drawn with its icon.
 	for (const [heading, names] of [
-		['All items', ['Results', 'Atlas', 'Graph', 'Tree']],
-		['Selected item', ['Player', 'Row', 'Similar']],
-		['Tables', ['Query', 'Schema', 'Load times']],
+		['All items', ['Results', 'Map', 'Graph', 'Tree']],
+		['Tables', ['Query', 'Schema']],
 	] as const) {
 		await expect(rail(page).getByText(heading, { exact: true })).toBeVisible();
 		const links = rail(page).getByRole('list', { name: heading }).getByRole('link');
 		await expect(links).toHaveText([...names]);
 		await expect(links.locator('svg')).toHaveCount(names.length);
 	}
+
+	// What shows the item selected opens with the selection, and the load times from a slow panel: neither is a place.
+	await expect(rail(page).getByText('Selected item', { exact: true })).toHaveCount(0);
+	await expect(panelRow(page, 'Load times')).toHaveCount(0);
 
 	// A panel's row brings it in front with the focus, as the dock's own menu does, and the address carries it; a row
 	// whose panel is already in front moves the focus to it.
@@ -133,7 +136,7 @@ test('a dataset’s sidebar is the switch, the dataset switcher and the panels, 
 	await page.keyboard.press('Escape');
 	const send = footer(page, 'Results').getByRole('button', { name: /^Send/ });
 	await expect(send).toHaveAccessibleDescription(
-		'Search, or select a region of the atlas, then send what is listed to a project.',
+		'Search, or select a region of the map, then send what is listed to a project.',
 	);
 	const search = page.getByRole('searchbox', { name: /this dataset/ });
 	await search.fill('harbour');
@@ -155,7 +158,7 @@ test('a panel opened among more tabs than its group has room for shows its tab',
 	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
 	await expect(page.getByRole('tab', { name: 'Player', exact: true })).toBeVisible();
 	for (const name of ['Query', 'Schema', 'Load times']) {
-		await panelRow(page, name).click();
+		await openPanel(page, name);
 		await expect(page.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 0.95 });
 	}
 	// A dock made narrower, by the sidebar slid open beside it, goes on showing it.
@@ -302,9 +305,9 @@ test('a dataset’s panels are named where the window has the room and are icons
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(LETTERS);
 	await expect(railState(page)).toHaveAttribute('data-state', 'expanded');
-	const loads = panelRow(page, 'Load times');
-	const why = 'What was loaded to show this, and how long it took';
-	await loads.hover();
+	const schema = panelRow(page, 'Schema');
+	const why = 'The tables, their columns and how they join';
+	await schema.hover();
 	await expect(tooltip(page, why)).toHaveText(why);
 	// What a row is for lies over the panel beside it, whose control under it a press still reaches.
 	const filters = toolbar(page, 'Results').getByRole('button', { name: 'Filters', exact: true });
@@ -328,8 +331,8 @@ test('a dataset’s panels are named where the window has the room and are icons
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await expect(railState(page)).toHaveAttribute('data-state', 'collapsed');
 	await page.mouse.move(800, 500);
-	await loads.hover();
-	await expect(tooltip(page, why)).toContainText('Load times');
+	await schema.hover();
+	await expect(tooltip(page, why)).toContainText('Schema');
 
 	// The reader's own choice stands at any width.
 	await toggleRail(page);

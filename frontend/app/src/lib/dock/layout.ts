@@ -51,7 +51,7 @@ export const PANELS = [
 	{
 		id: 'atlas',
 		of: 'all',
-		title: 'Atlas',
+		title: 'Map',
 		about: 'Every item as a point, similar ones close together',
 	},
 	{
@@ -62,7 +62,12 @@ export const PANELS = [
 	},
 	{ id: 'tree', of: 'all', title: 'Tree', about: 'The topics, from broad to narrow' },
 	{ id: 'player', of: 'selected', title: 'Player', about: 'See or play the item selected' },
-	{ id: 'row', of: 'selected', title: 'Row', about: 'All columns and values of the item selected' },
+	{
+		id: 'row',
+		of: 'selected',
+		title: 'Values',
+		about: 'All columns and values of the item selected',
+	},
 	{
 		id: 'neighbours',
 		of: 'selected',
@@ -130,6 +135,10 @@ export const panelGroups = (plain: boolean): PanelGroup[] =>
 			about: (plain ? OF_ROWS[id]?.about : undefined) ?? about,
 		})),
 	}));
+
+/** Whether a panel is a place to go, which the sidebar lists. What shows the item selected opens with the selection, and
+ *  the load times from a panel that was slow, so neither is one; the dock's menu and "Go to…" offer them all. */
+export const isPlace = (id: PanelId): boolean => !isInspector(id) && id !== 'reads';
 
 const PANEL_IDS: ReadonlySet<string> = new Set(PANELS.map((p) => p.id));
 

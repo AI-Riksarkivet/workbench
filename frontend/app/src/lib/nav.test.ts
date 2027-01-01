@@ -27,8 +27,22 @@ const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 		{
 			title: 'All items',
 			panels: [
-				{ id: 'results', title: 'Results', about: 'a list', icon: LayoutList, unavailable: null },
-				{ id: 'atlas', title: 'Atlas', about: 'a map', icon: MapIcon, unavailable: null },
+				{
+					id: 'results',
+					title: 'Results',
+					about: 'a list',
+					icon: LayoutList,
+					unavailable: null,
+					place: true,
+				},
+				{
+					id: 'atlas',
+					title: 'Atlas',
+					about: 'a map',
+					icon: MapIcon,
+					unavailable: null,
+					place: true,
+				},
 			],
 		},
 		{
@@ -40,6 +54,7 @@ const dataset = (over: Partial<DatasetRows> = {}): DatasetRows => ({
 					about: 'a tree',
 					icon: ListTree,
 					unavailable: 'this dataset declares no topic tree',
+					place: false,
 				},
 			],
 		},

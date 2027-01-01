@@ -14,7 +14,7 @@
 	import { Button } from '@ui-kit/core/button';
 	import type { AtlasState, Picked } from './atlas-state.svelte.ts';
 	import { channelLabel } from './atlas-legend.ts';
-	import { clusterNames, saidOf } from './atlas-names.ts';
+	import { clusterNames, saidOf, unnamed } from './atlas-names.ts';
 	import { numberWords } from './atlas-numbers.ts';
 	import { standsOf } from './points.ts';
 	import {
@@ -85,18 +85,15 @@
 			if (topic === undefined || !topics)
 				made.push({
 					name: 'cluster',
-					title: 'Cluster',
+					title: 'Group',
 					groups: groupsOf(
 						{ codes: points.cluster, stands },
 						{ codes: picked.cluster, stands: picked.stands },
 						LISTED,
 					),
 					labelOf: (code) => {
-						if (code < 0) return 'In no cluster';
-						return saidOf(names.get(code) ?? { text: `#${code}`, number: null }).replace(
-							/^cluster /,
-							'',
-						);
+						if (code < 0) return 'In no group';
+						return saidOf(names.get(code) ?? unnamed(code));
 					},
 				});
 		}

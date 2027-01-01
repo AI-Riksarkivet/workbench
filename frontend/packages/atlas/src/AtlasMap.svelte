@@ -611,7 +611,7 @@
 		return [
 			...topics.map(option),
 			...((pts?.clustered ?? pts?.cluster !== undefined)
-				? [{ value: 'cluster', label: 'Cluster' }]
+				? [{ value: 'cluster', label: 'Group' }]
 				: []),
 			...said.filter((name) => !topics.includes(name)).map(option),
 			{ value: 'none', label: 'None' },

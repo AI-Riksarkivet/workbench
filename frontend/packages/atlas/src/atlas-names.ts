@@ -18,6 +18,13 @@ export interface MapName extends GroupPlace, GroupName {
 	rgb: readonly [number, number, number];
 }
 
+/** What a cluster is called that nothing names: by its number, in words. */
+export const unnamed = (id: number): GroupName => ({ text: `Group ${id}`, number: null });
+
+/** Whether a name is only a cluster's number, which the map writes smaller than one that says something. */
+export const isUnnamed = ({ text, number }: GroupName): boolean =>
+	number === null && /^Group \d+$/.test(text);
+
 /** The share of a cluster's points that must carry one topic for the cluster to be called by it. */
 const ONE_TOPIC = 0.8;
 
@@ -44,15 +51,14 @@ export function clusterNames(
 	return new Map(
 		[...counts.keys()].map((id) => {
 			const topic = topicOf.get(id);
-			const number = `#${id}`;
-			return [id, topic === undefined ? { text: number, number: null } : { text: topic, number }];
+			return [id, topic === undefined ? unnamed(id) : { text: topic, number: `#${id}` }];
 		}),
 	);
 }
 
-/** A group as it is said in words: "Courts", "Courts #4", "cluster #4". */
+/** A group as it is said in words: "Courts", "Courts #4", "Group 4". */
 export const saidOf = ({ text, number }: GroupName): string =>
-	text.startsWith('#') ? `cluster ${text}` : number === null ? text : `${text} ${number}`;
+	number === null ? text : `${text} ${number}`;
 
 /** How strongly a group's name is drawn where the group reaches `across` px of a view `view` px wide: whole until
  *  it fills the view, as a broad one may at the fit already, then fading, and gone once the reader is well inside it. */

@@ -11,11 +11,11 @@ const SURVEY = '/datasets/archive~field%24survey?where=n.gte.0';
 const READS = [
 	{ read: 'search', panel: 'Results', at: `${LETTERS}&q=harbour&max=results`, door: 'search' },
 	{ read: 'page of rows', panel: 'Results', at: `${LETTERS}&max=results`, door: 'rows' },
-	{ read: 'map’s matches', panel: 'Atlas', at: `${LETTERS}&max=atlas`, door: 'atlas/matches' },
+	{ read: 'map’s matches', panel: 'Map', at: `${LETTERS}&max=atlas`, door: 'atlas/matches' },
 	{ read: 'plain page', panel: 'Rows', at: SURVEY, door: 'tables/observations/rows' },
 	{
 		read: 'plain map’s matches',
-		panel: 'Atlas',
+		panel: 'Map',
 		at: `${SURVEY}&av=embedding&max=atlas`,
 		door: 'tables/observations/matches',
 	},

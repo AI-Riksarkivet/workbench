@@ -106,8 +106,8 @@
 	$effect(() =>
 		shortcuts.offer(() => [
 			{
-				heading: 'The Atlas',
-				note: 'While the focus is in the Atlas.',
+				heading: 'The map',
+				note: 'While the focus is in the map.',
 				items: Object.values(ATLAS_KEYS),
 			},
 		]),
@@ -268,7 +268,7 @@
 
 <PanelFrame
 	{fit}
-	name="Atlas"
+	name="Map"
 	keys={clearsSelection(crossFilter.map)}
 	scope={mapState?.drawing && mapState.spaceTabs.length > 1 ? scope : undefined}
 	filters={mapState?.drawing && (table !== null || mapState.selectionCount > 0)

@@ -258,28 +258,28 @@
 		</label>
 		<p class="text-muted-foreground text-xs">
 			{holdsItems
-				? 'Fixed: items were sent, each made into this many replicas.'
+				? 'Fixed: items were sent, each made into this many copies.'
 				: 'Changes until the first items are sent.'}
 		</p>
 	</div>
 
 	<div class="flex flex-col gap-2 border-t pt-3">
 		<div class="flex flex-col gap-1 text-sm" data-testid="settings-judge">
-			Judge
+			Checking model
 			<span class="text-muted-foreground text-xs">
 				A model that reads each submitted item and flags the labels it disagrees with. It decides
 				nothing: reviewers still accept or send back every item, the flagged ones first.
 			</span>
 			<Select
 				bind:value={() => form.judgeModel, (judgeModel) => edit({ judgeModel })}
-				ariaLabel="Judge"
+				ariaLabel="Checking model"
 				disabled={!editable}
-				options={[{ value: '', label: 'No judge' }, ...judgeOptions]}
+				options={[{ value: '', label: 'No checking model' }, ...judgeOptions]}
 			/>
 		</div>
 		{#if modelsFailure !== null}
 			<p class="text-destructive text-xs" data-testid="settings-judge-reason">
-				The model endpoint's judges could not be listed: {modelsFailure}
+				The model endpoint's checking models could not be listed: {modelsFailure}
 			</p>
 		{:else if models !== null && !models.available}
 			<p class="text-muted-foreground text-xs" data-testid="settings-judge-reason">
@@ -287,7 +287,7 @@
 			</p>
 		{:else if models !== null && judgeOptions.length === 0}
 			<p class="text-muted-foreground text-xs" data-testid="settings-judge-reason">
-				The model endpoint serves no model that judges labels.
+				The model endpoint serves no model that checks labels.
 			</p>
 		{/if}
 	</div>

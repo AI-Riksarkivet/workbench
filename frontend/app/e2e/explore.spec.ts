@@ -53,8 +53,8 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 });
 
 /** The dock's groups on a dataset never arranged: its results, and its views beside them. */
-const UNARRANGED = [['Results'], ['Atlas', 'Graph', 'Tree']];
-const INSPECTED = [...UNARRANGED, ['Player', 'Row', 'Similar']];
+const UNARRANGED = [['Results'], ['Map', 'Graph', 'Tree']];
+const INSPECTED = [...UNARRANGED, ['Player', 'Values', 'Similar']];
 
 test('a hit opens the inspector on the right with Player in front, the focus left on the hit; the tab the reader chose stays, and closed it opens again on the next selection', async ({
 	page,
@@ -76,8 +76,8 @@ test('a hit opens the inspector on the right with Player in front, the focus lef
 	await expect(page).toHaveURL(/row=letter-001&row=1/);
 
 	// On Row, the next hit shows in Row.
-	await page.getByRole('tab', { name: /^Row/ }).click();
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await page.getByRole('tab', { name: /^Values/ }).click();
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('The harbour master counted twelve.');
 	const soundings = results(page).getByRole('button', { name: /Soundings along the harbour/ });
 	await soundings.click();
@@ -155,11 +155,11 @@ test('the Row tab lists each value of a described hit’s row with its type and 
 	const asked = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/api/row'));
 	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1&panel=row');
 
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	const params = new URL((await asked).url()).searchParams;
 	expect(params.getAll('key')).toEqual(['letter-001', '1']);
 	expect(params.getAll('at')).toContain(`chunks@${versionAt(3)}`);
-	await expect(shown(page, 'Row')).toHaveText('Page 2 of 2 in Player · chunks, row id 1');
+	await expect(shown(page, 'Values')).toHaveText('Page 2 of 2 in Player · chunks, row id 1');
 	// Each type in the short words the schema's cards have for it, the whole of it the tooltip.
 	await expect(row.getByRole('term')).toHaveText([
 		/doc_id\s*text/,
@@ -203,7 +203,7 @@ test('a link to an item the dataset does not have says so in the Player, in Row 
 	await page.goto('/datasets/lake~acme%24letters?row=letter-404&row=0&panel=player');
 	const said =
 		'This dataset has nothing named “letter-404, 0”. The link may be mistyped, or the item may have been removed.';
-	for (const tab of ['Player', 'Row', 'Similar']) {
+	for (const tab of ['Player', 'Values', 'Similar']) {
 		await page.getByRole('tab', { name: tab, exact: true }).click();
 		const panel = page.getByRole('region', { name: tab, exact: true });
 		await expect(panel.getByRole('alert')).toHaveText('No such item');
@@ -214,7 +214,7 @@ test('a link to an item the dataset does not have says so in the Player, in Row 
 	await page.goto('/datasets/lake~acme%24letters?row=letter-001&row=99&panel=player');
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByRole('heading', { name: 'A letter from the harbour' })).toBeVisible();
-	for (const tab of ['Player', 'Row', 'Similar']) {
+	for (const tab of ['Player', 'Values', 'Similar']) {
 		await page.getByRole('tab', { name: tab, exact: true }).click();
 		const panel = page.getByRole('region', { name: tab, exact: true });
 		await expect(panel.getByRole('alert')).toHaveText('No such page');
@@ -236,16 +236,16 @@ test('a page turned in the Player is the row Row shows, its footer saying so', a
 	await player.getByRole('button', { name: 'Previous page' }).click();
 	await expect(player.getByText('Page 1 of 2')).toBeVisible();
 
-	await page.getByRole('tab', { name: /^Row/ }).click();
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await page.getByRole('tab', { name: /^Values/ }).click();
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('The ships came into the harbour at dawn.');
-	await expect(shown(page, 'Row')).toHaveText('Page 1 of 2 in Player · chunks, row id 0');
+	await expect(shown(page, 'Values')).toHaveText('Page 1 of 2 in Player · chunks, row id 0');
 	// Another hit selected: Row follows it, from its own page.
 	await results(page)
 		.getByRole('button', { name: /Soundings along the harbour/ })
 		.click();
 	await expect(row).toContainText('Soundings along the harbour mouth.');
-	await expect(shown(page, 'Row')).toHaveText('Page 1 of 1 in Player · chunks, row id 3');
+	await expect(shown(page, 'Values')).toHaveText('Page 1 of 1 in Player · chunks, row id 3');
 });
 
 test('a dataset whose items are texts opens the inspector on Row, its Player showing the text, and Row on the selected row says so', async ({
@@ -259,11 +259,11 @@ test('a dataset whose items are texts opens the inspector on Row, its Player sho
 		.getByRole('button', { name: /Line 2:/ })
 		.first()
 		.click();
-	await expect.poll(() => dockGroups(page)).toEqual([['Results'], ['Player', 'Row']]);
-	await expect(page.getByRole('tab', { name: /^Row/ })).toHaveAttribute('aria-selected', 'true');
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect.poll(() => dockGroups(page)).toEqual([['Results'], ['Player', 'Values']]);
+	await expect(page.getByRole('tab', { name: /^Values/ })).toHaveAttribute('aria-selected', 'true');
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('Line 2: the harbour master writes of salt and grain.');
-	await expect(shown(page, 'Row')).toHaveText('memos, row id 1');
+	await expect(shown(page, 'Values')).toHaveText('memos, row id 1');
 	await page.getByRole('tab', { name: /^Player/ }).click();
 	const player = page.getByRole('region', { name: 'Player' });
 	await expect(player.getByRole('region', { name: 'Text of Memo 1' })).toHaveText(
@@ -278,11 +278,11 @@ test('a value copied in a popped-out Row is on the clipboard, as the window hold
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await signIn(context, person('Grace'));
 	await page.goto('/datasets/lake~acme%24letters?q=harbour&row=letter-001&row=1&panel=row');
-	await expect(page.getByRole('region', { name: 'Row', exact: true })).toContainText(
+	await expect(page.getByRole('region', { name: 'Values', exact: true })).toContainText(
 		'The harbour master counted twelve.',
 	);
-	const window = await popOut(page, 'Row');
-	const row = window.getByRole('region', { name: 'Row', exact: true });
+	const window = await popOut(page, 'Values');
+	const row = window.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('The harbour master counted twelve.');
 	// The popout has the focus and the page that opened it has not, whose clipboard then refuses a write, as Chromium's
 	// does (`NotAllowedError: Document is not focused`, seen with focus emulation off). The suite's browser keeps every
@@ -308,7 +308,7 @@ test('an arrangement a person stored opens without its empty inspector, which th
 		.getByRole('list', { name: 'Documents' })
 		.getByRole('button', { name: /A map of the harbour/ })
 		.click();
-	await page.getByRole('button', { name: 'Close Row' }).click();
+	await page.getByRole('button', { name: 'Close Values' }).click();
 	await page.getByRole('button', { name: 'Close Similar' }).click();
 	const arranged = [...UNARRANGED, ['Player']];
 	await expect.poll(() => dockGroups(page)).toEqual(arranged);
@@ -558,7 +558,7 @@ test('what a table says can be selected with the pointer, and only a press opens
 	for (const [address, words, opens] of [
 		[letters, 'Maps', 'Player'],
 		[`${letters}&q=harbour`, 'Soundings along the harbour mouth.', 'Player'],
-		['/datasets/archive~field%24survey', 'salt in the harbour', 'Row'],
+		['/datasets/archive~field%24survey', 'salt in the harbour', 'Values'],
 	] as const) {
 		await page.goto(address);
 		if (opens === 'Player') await page.getByRole('button', { name: 'Table', exact: true }).click();
@@ -1000,8 +1000,8 @@ test('a dataset opened while another one is still loading is the one the page re
 	);
 	await page.goto('/datasets');
 	const datasets = page.getByRole('list', { name: 'Datasets in The lakehouse' });
-	await datasets.getByRole('link', { name: /acme\$notes/ }).click();
-	await datasets.getByRole('link', { name: /acme\$letters/ }).click();
+	await datasets.getByRole('link', { name: /^Notes\b/ }).click();
+	await datasets.getByRole('link', { name: /^Letters\b/ }).click();
 	await expect(shown(page, 'Results')).toHaveText('1–3 of 3 documents');
 
 	const landed = page.waitForResponse(/\/lake~acme%24notes\/descriptor(\?|$)/);

@@ -24,7 +24,12 @@
 	import { Select } from '@ui-kit/core/select';
 	import { Skeleton } from '@ui-kit/core/skeleton';
 	import * as ToggleGroup from '@ui-kit/core/toggle-group';
-	import { datasetSummary, fetchDatasets, type SourceListing } from '#lib/api/datasets.api.ts';
+	import {
+		datasetSummary,
+		fetchDatasets,
+		type DatasetSummary,
+		type SourceListing,
+	} from '#lib/api/datasets.api.ts';
 	import { listProjects } from '#lib/api/projects.api.ts';
 	import { datasetParts, datasetName, toldApart } from '#lib/dataset-label.ts';
 	import { failureText, isPassing } from '#lib/failure.ts';
@@ -117,11 +122,23 @@
 		replaceState(address.size > 0 ? `?${address}` : location.pathname, page.state);
 	}
 
-	const shown = $derived(shelves(sources, factsOf, query));
+	const shelved = $derived(shelves(sources, factsOf, query));
+	/** The tables that publishes wrote, of every source: a shelf of their own, after the datasets they label. */
+	const isLabels = (id: string): boolean => factsOf(id)?.published_labels ?? false;
+	const published = $derived(
+		shelved.flatMap(({ datasets: held }) => held.filter((d) => isLabels(d.id))),
+	);
+	const shown = $derived(
+		shelved
+			.map((shelf) => ({ ...shelf, datasets: shelf.datasets.filter((d) => !isLabels(d.id)) }))
+			.filter((shelf) => shelf.datasets.length > 0 || !narrowed),
+	);
+	/** What tells apart those of one name, over the whole page: two sources may hold one each. */
+	const apart = $derived(toldApart(listed.map(({ id }) => ({ id, name: datasetName(id) }))));
 	const counts = $derived(kindCounts(sources, factsOf));
 	const kinds = $derived(KINDS.filter((k) => (counts[k] ?? 0) > 0 || query.kind === k));
 	const narrowed = $derived(query.q.trim() !== '' || query.kind !== null || query.source !== null);
-	const found = $derived(shown.reduce((n, s) => n + s.datasets.length, 0));
+	const found = $derived(shelved.reduce((n, s) => n + s.datasets.length, 0));
 
 	/** GALLERY or LIST, a per-browser preference: covers to recognise a dataset by, lines to run down many. */
 	const VIEW_KEY = 'workbench-datasets-view';
@@ -211,6 +228,29 @@
 					<Skeleton class="h-3 w-1/4" />
 				</li>
 			{/if}
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet cards(held: readonly DatasetSummary[], label: string)}
+	<ul
+		class={view === 'gallery'
+			? 'grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-4'
+			: cardVariants({
+					class: 'divide-border flex flex-col divide-y overflow-hidden',
+				})}
+		aria-label={label}
+	>
+		{#each held as dataset (dataset.id)}
+			<DatasetCard
+				{dataset}
+				{view}
+				href={pageOf(dataset.id)}
+				apart={apart.get(dataset.id)}
+				facts={factsOf(dataset.id)}
+				unopenable={unopenableOf(dataset.id)}
+				unread={unreadOf(dataset.id)}
+			/>
 		{/each}
 	</ul>
 {/snippet}
@@ -364,7 +404,6 @@
 
 			{#each shown as { source, datasets: held } (source.name)}
 				{@const why = cutOf(source)}
-				{@const apart = toldApart(source.datasets.map(({ id }) => ({ id, name: datasetName(id) })))}
 				<section class="flex flex-col gap-3" aria-labelledby="source-{source.name}">
 					<header class="flex items-baseline gap-2.5">
 						<h2 id="source-{source.name}" class="text-base">{source.title || source.name}</h2>
@@ -403,26 +442,7 @@
 						</Alert>
 					{/if}
 					{#if held.length > 0}
-						<ul
-							class={view === 'gallery'
-								? 'grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-4'
-								: cardVariants({
-										class: 'divide-border flex flex-col divide-y overflow-hidden',
-									})}
-							aria-label="Datasets in {source.title || source.name}"
-						>
-							{#each held as dataset (dataset.id)}
-								<DatasetCard
-									{dataset}
-									{view}
-									href={pageOf(dataset.id)}
-									apart={apart.get(dataset.id)}
-									facts={factsOf(dataset.id)}
-									unopenable={unopenableOf(dataset.id)}
-									unread={unreadOf(dataset.id)}
-								/>
-							{/each}
-						</ul>
+						{@render cards(held, `Datasets in ${source.title || source.name}`)}
 					{:else if why === null && source.unlisted.length === 0}
 						<p class="text-muted-foreground text-sm">This source shows you no dataset.</p>
 					{/if}
@@ -441,7 +461,20 @@
 						</p>
 					{/if}
 				</section>
-			{:else}
+			{/each}
+
+			{#if published.length > 0}
+				<section class="flex flex-col gap-3" aria-labelledby="published-labels">
+					<header class="flex items-baseline gap-2.5">
+						<h2 id="published-labels" class="text-base">Published labels</h2>
+						<p class="text-muted-foreground flex items-baseline gap-2.5 text-xs">
+							<span>What projects have written out. Open a dataset to see them on its items.</span>
+							<span class="tabular-nums">{published.length}</span>
+						</p>
+					</header>
+					{@render cards(published, 'Published labels')}
+				</section>
+			{:else if shown.length === 0}
 				<Empty.Root variant="card">
 					<Empty.Header>
 						<Empty.Media variant="icon"><SearchX /></Empty.Media>
@@ -458,7 +491,7 @@
 						></Empty.Content
 					>
 				</Empty.Root>
-			{/each}
+			{/if}
 		{/if}
 	</div>
 </div>

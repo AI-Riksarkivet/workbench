@@ -16,7 +16,7 @@
 	import { observeSize } from '@ui-kit/core/element-size';
 	import { ATLAS_PALETTE } from './atlas-colors.ts';
 	import type { ClusterLegendRow, CategoryLegendRow } from './atlas-legend.ts';
-	import { saidOf, type GroupName } from './atlas-names.ts';
+	import { saidOf, unnamed, type GroupName } from './atlas-names.ts';
 	import type { ColorBy } from './atlas-state.svelte.ts';
 
 	let {
@@ -106,8 +106,7 @@
 				};
 			});
 		const rows = clusterRows.map((c): Entry => {
-			const own = `#${c.id}`;
-			const name = clusterNames?.get(c.id) ?? { text: own, number: null };
+			const name = clusterNames?.get(c.id) ?? unnamed(c.id);
 			const called = saidOf(name);
 			return {
 				...c,
@@ -140,7 +139,7 @@
 	const countWidth = $derived(
 		`max(3.5rem, ${Math.max(0, ...entries.map((e) => e.count.toLocaleString().length))}ch + 0.5rem)`,
 	);
-	const heading = $derived(clusters ? 'Clusters' : categoryTitle);
+	const heading = $derived(clusters ? 'Groups' : categoryTitle);
 	const title = $derived.by((): string => {
 		if (clusters) return `${heading} · ${clusterStats.total.toLocaleString()}`;
 		const total = categoryTotal.toLocaleString();

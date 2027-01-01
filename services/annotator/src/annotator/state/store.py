@@ -2392,7 +2392,9 @@ async def _refuse_unexportable(conn: Connection, project: AnnotationProject) -> 
     """Refuse an export of a project its publish would refuse: one not frozen (or past), or whose items are not all
     terminal (§5.1), read from the task rows while the transaction holds the project, so nothing is recorded first."""
     if project.state not in PROJECT_EXPORT_STATES:
-        raise IllegalTransition("project", project.state, "export", message=f"a project is exported once it is frozen, and this one is {project.state}")
+        raise IllegalTransition(
+            "project", project.state, "export", message=f"a project is exported once its labeling is closed, and this one is {project.state}"
+        )
     index = await _task_index(conn, project.project_id)
     if not index.total:
         raise IllegalTransition("project", project.state, "export", message="the project has no items to export")

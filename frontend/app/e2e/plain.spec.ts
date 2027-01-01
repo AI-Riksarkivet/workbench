@@ -22,7 +22,7 @@ test('the dataset list groups the datasets by source and says what could not be 
 	const archive = page.getByRole('region', { name: 'Field archive' });
 	await expect(archive).toContainText('Lance namespace');
 	await expect(archive).toContainText('read-only');
-	const survey = archive.getByRole('link', { name: /field\$survey/ });
+	const survey = archive.getByRole('link', { name: /^Survey\b/ });
 	await expect(survey).toContainText('Table');
 	await expect(survey).toContainText('drafts could not be opened: the catalog lists it');
 	await expect(archive.getByRole('list', { name: 'Not listed' })).toContainText(
@@ -36,10 +36,10 @@ test('the dataset list groups the datasets by source and says what could not be 
 		expect(lake.getByRole('link', { name })).toContainText(
 			new RegExp(`${tables} · could not be opened: .*${reason}`),
 		);
-	await why(/acme\$gold/, '1 table', 'the catalog lists it, but holds no version of it to read');
-	await why(/acme\$silver/, '2 tables', 'the catalog lists it, but holds no version of it to read');
+	await why(/^Gold\b/, '1 table', 'the catalog lists it, but holds no version of it to read');
+	await why(/^Silver\b/, '2 tables', 'the catalog lists it, but holds no version of it to read');
 	await why(
-		/acme\$locked/,
+		/^Locked/,
 		'1 table',
 		'the catalog lists its tables, but does not let you read the rows',
 	);
@@ -51,11 +51,11 @@ test('the dataset list groups the datasets by source and says what could not be 
 	expect(summaries).toContain('/api/datasets/lake~acme%24gold/summary');
 
 	// Hovering a card preloads its page, except one known not to open, whose page's read is refused.
-	await lake.getByRole('link', { name: /acme\$locked/ }).hover();
+	await lake.getByRole('link', { name: /^Locked\b/ }).hover();
 	const preloaded = page.waitForRequest((req) =>
 		req.url().endsWith('/api/datasets/lake~acme%24letters'),
 	);
-	await lake.getByRole('link', { name: /acme\$letters/ }).hover();
+	await lake.getByRole('link', { name: /^Letters\b/ }).hover();
 	await preloaded;
 	const pages = (await callsOf(page, who)).map((c) => c.path);
 	expect(pages).not.toContain('/api/datasets/lake~acme%24locked');
@@ -96,12 +96,12 @@ test('a plain table pages, sorts, searches and ranks its rows, and opens one in 
 		await route.fallback();
 	});
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	const similar = row.getByRole('button', { name: 'Similar rows' });
 	await expect(similar).toHaveAccessibleDescription('The row is still being read.');
 	answer();
 	await expect(row).toContainText('salt in the harbour');
-	await expect(shown(page, 'Row')).toHaveText('observations, row id 0');
+	await expect(shown(page, 'Values')).toHaveText('observations, row id 0');
 	await similar.click();
 	await expect(shown(page, 'Rows')).toHaveText('1–3 of 3 nearest rows');
 
@@ -281,8 +281,8 @@ test('a plain table opens on its rows beside its schema; a row opened from the k
 	const scrolled = () => table.evaluate((el) => el.parentElement!.scrollTop);
 	await expect.poll(scrolled).toBeGreaterThan(0);
 	await page.keyboard.press('Enter');
-	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Row']]);
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	await expect.poll(() => dockGroups(page)).toEqual([['Rows'], ['Schema'], ['Values']]);
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row.getByRole('term').first()).toHaveText(/^\s*n\s*whole number\s*$/);
 	await expect(row.getByRole('button', { name: 'Copy note', exact: true })).toBeAttached();
 	await expect(last).toBeFocused();
@@ -297,7 +297,7 @@ test('a row’s blob cell is previewed through a signed link: a picture drawn, a
 	await signIn(context, person('Grace'));
 	await page.goto('/datasets/archive~field%24survey');
 	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	// A file its table only links to says its size once its link does, and is drawn as any other small picture.
 	const linked = table.getByRole('row', { name: /salt and grain/ });
 	await expect(linked).toContainText('2.0 KiB');
@@ -335,7 +335,7 @@ test('the page’s store holds one copy of a page of a table’s rows, and a rev
 		.getByRole('table')
 		.getByRole('row', { name: /salt in the harbour/ })
 		.click();
-	await expect(page.getByRole('region', { name: 'Row', exact: true })).toContainText(
+	await expect(page.getByRole('region', { name: 'Values', exact: true })).toContainText(
 		'salt in the harbour',
 	);
 	// The page of rows and the row opened from it: an entry each, both held.
@@ -384,7 +384,7 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	const views = page.getByRole('menu').getByRole('group', { name: 'All rows' });
-	for (const view of ['Atlas', 'Graph', 'Tree'])
+	for (const view of ['Map', 'Graph', 'Tree'])
 		await expect(views.getByRole('menuitem', { name: view })).toContainText('Set up…');
 	await expect(page.getByRole('menuitem', { name: 'Player' })).toHaveAccessibleDescription(
 		'nothing describes this table’s media to a player, and Row shows a row’s own pictures and sound',
@@ -392,7 +392,7 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('menu')).toHaveCount(0);
 	await page.getByRole('table').getByRole('row').nth(1).click();
-	const send = footer(page, 'Row').getByRole('button', { name: 'Send to a project' });
+	const send = footer(page, 'Values').getByRole('button', { name: 'Send to a project' });
 	await expect(send).toHaveAccessibleDescription(
 		'Archive can be read here but not labeled: whoever runs the workbench may allow labeling it',
 	);
@@ -720,7 +720,7 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(
 		footer(page, 'Results').getByRole('button', { name: 'Send to a project' }),
 	).toHaveAccessibleDescription(
-		'Search, or select a region of the atlas, then send what is listed to a project.',
+		'Search, or select a region of the map, then send what is listed to a project.',
 	);
 	const put = (await callsOf(page, who)).filter((c) => c.method === 'PUT');
 	expect(put.map((c) => [c.path, c.status])).toEqual([['/descriptors/lake~acme%24films', 200]]);
@@ -866,7 +866,7 @@ test('a person’s description is edited from its answers, the page follows it a
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
 	// The chunks are the items, and the films' atlas is over the chunks: the Atlas is fed.
-	const atlas = page.getByRole('menu').getByRole('menuitem', { name: /^Atlas/ });
+	const atlas = page.getByRole('menu').getByRole('menuitem', { name: /^Map/ });
 	/** The menu's Atlas as the saved description leaves it: the page is drawn afresh after a save, which closes a menu
 	 *  opened before it. */
 	const atlasIs = (judge: () => Promise<void>): Promise<void> =>
@@ -895,7 +895,7 @@ test('a person’s description is edited from its answers, the page follows it a
 	await expect(dialog).toBeHidden();
 	await atlasIs(() =>
 		expect(atlas).toHaveAccessibleDescription(
-			'this dataset’s description names no x and y columns for an atlas of the table in view',
+			'this dataset’s description names no x and y columns for a map of the table in view',
 			{ timeout: 1000 },
 		),
 	);
@@ -908,13 +908,13 @@ test('a person’s description is edited from its answers, the page follows it a
 	await across.getByText('chunk_id', { exact: true }).click();
 	const save = dialog.getByRole('button', { name: 'Save description' });
 	await expect(save).toHaveAccessibleDescription(
-		/^One answer left before it can be saved\s*Atlas y$/,
+		/^One answer left before it can be saved\s*Map y$/,
 	);
 	const up = await openRole(dialog, 'search.atlas_y');
 	await up.getByText('frame_idx', { exact: true }).click();
 	await save.click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('article', { name: 'chunk_frames' })).toContainText('Atlas x');
+	await expect(page.getByRole('article', { name: 'chunk_frames' })).toContainText('Map x');
 	await atlasIs(() =>
 		expect(atlas).not.toHaveAttribute('aria-disabled', 'true', { timeout: 1000 }),
 	);
@@ -1097,8 +1097,8 @@ async function write(
 /** Wait until the Atlas, where the page shows one, has read its points: a version taken from under a read still in
  *  flight is rightly refused, which a test of what the reader does next would meet or not by how fast the map read. */
 async function mapRead(page: Page): Promise<void> {
-	if (await page.getByRole('region', { name: 'Atlas' }).isVisible())
-		await expect(shown(page, 'Atlas')).toHaveText(/^\d+ points?/);
+	if (await page.getByRole('region', { name: 'Map' }).isVisible())
+		await expect(shown(page, 'Map')).toHaveText(/^\d+ points?/);
 }
 
 /** Remove `who`'s versions of `table` below `below`, as a cleanup does. */
@@ -1160,7 +1160,7 @@ test('a table written again while the page is open is said to have a newer versi
 	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
 	await expect(sorted).toHaveAttribute('aria-sort', 'descending');
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await expect(row).toContainText('salt in the harbour');
 
 	const asked = async (): Promise<number> =>
@@ -1305,7 +1305,7 @@ test('a page opened on a dataset the viewer holds at an older version is told of
 	await write(page, who, 'archive~field$survey', 'observations', 4);
 	await page
 		.getByRole('region', { name: 'Field archive' })
-		.getByRole('link', { name: /field\$survey/ })
+		.getByRole('link', { name: /^Survey\b/ })
 		.click();
 	const bar = statusBar(page);
 	await tablesRead(page).click();
@@ -1344,7 +1344,7 @@ test('after a Refresh, the dataset opened again on a replica that holds it behin
 	await page.clock.fastForward(2_000);
 	await page
 		.getByRole('region', { name: 'Field archive' })
-		.getByRole('link', { name: /field\$survey/ })
+		.getByRole('link', { name: /^Survey\b/ })
 		.click();
 	await tablesRead(page).click();
 	await expect(page.getByRole('list', { name: 'Tables and versions' })).toHaveText(
@@ -1698,7 +1698,7 @@ test('a plain dataset opened again from its link starts afresh: the sort and the
 	const sorted = table.getByRole('columnheader', { name: /^n integer$/ });
 	await expect(sorted).toHaveAttribute('aria-sort', 'ascending');
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	await expect(page.getByRole('region', { name: 'Row', exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Values', exact: true })).toBeVisible();
 
 	// Away, the table written meanwhile, and back by the dataset's bare link in the list, in the same page life.
 	await page.getByRole('link', { name: 'Datasets', exact: true }).first().click();
@@ -1706,12 +1706,12 @@ test('a plain dataset opened again from its link starts afresh: the sort and the
 	await write(page, who, 'archive~field$survey', 'observations', 4);
 	await page
 		.getByRole('region', { name: 'Field archive' })
-		.getByRole('link', { name: /field\$survey/ })
+		.getByRole('link', { name: /^Survey\b/ })
 		.click();
 	await expect(page).toHaveURL(/\/datasets\/archive~field%24survey/);
 	await expect(table.getByRole('row')).toHaveCount(5);
 	await expect(sorted).not.toHaveAttribute('aria-sort', 'ascending');
-	await expect(page.getByRole('region', { name: 'Row', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Values', exact: true })).toHaveCount(0);
 });
 
 test('Escape closes the row open on a plain table, whose place in the dock the next row opened takes again', async ({
@@ -1721,7 +1721,7 @@ test('Escape closes the row open on a plain table, whose place in the dock the n
 	await signIn(context, person('Nils'));
 	await page.goto('/datasets/archive~field%24survey');
 	const table = page.getByRole('region', { name: 'Rows' }).getByRole('table');
-	const row = page.getByRole('region', { name: 'Row', exact: true });
+	const row = page.getByRole('region', { name: 'Values', exact: true });
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
 	await expect(row).toContainText('salt in the harbour');
 	const opened = await dockGroups(page);
@@ -1754,7 +1754,7 @@ test('a plain table left with its row maximized opens again on its rows, and the
 	expect(await dockGroups(page)).toEqual(nothingOpen);
 
 	await table.getByRole('row', { name: /salt in the harbour/ }).click();
-	await page.getByRole('button', { name: 'Maximize Row', exact: true }).click();
+	await page.getByRole('button', { name: 'Maximize Values', exact: true }).click();
 	await expect(table).toHaveCount(0);
 	// The second reload opens what the first one left.
 	for (const time of ['first', 'second']) {
@@ -1780,7 +1780,7 @@ test('a plain table left with its row maximized opens again on its rows, and the
 	await expect(row).toContainText('letters from the governor');
 	await page.getByRole('button', { name: 'Restore' }).click();
 	await expect(last).toBeFocused();
-	expect(await dockGroups(page)).toEqual([...nothingOpen, ['Row']]);
+	expect(await dockGroups(page)).toEqual([...nothingOpen, ['Values']]);
 });
 
 test('a dataset opened again after a write opens with its default view', async ({
@@ -1814,7 +1814,7 @@ test('a dataset opened again after a write opens with its default view', async (
 	await write(page, who, 'lake~acme$letters', 'chunks', 7);
 	await page
 		.getByRole('list', { name: 'Datasets in The lakehouse' })
-		.getByRole('link', { name: /acme\$letters/ })
+		.getByRole('link', { name: /^Letters\b/ })
 		.click();
 	await expect(page).toHaveURL(/\/datasets\/lake~acme%24letters/);
 	await expect(picker).toHaveAccessibleName('View: No graph');

@@ -57,7 +57,7 @@
 		type Mark,
 		type NearMarks,
 	} from './atlas-spokes.pipeline.ts';
-	import { levelAt, nameOpacity, saidOf, type MapName } from './atlas-names.ts';
+	import { isUnnamed, levelAt, nameOpacity, saidOf, type MapName } from './atlas-names.ts';
 	import { appearance } from '@ui-kit/core/appearance';
 	import { rested } from '@workbench/gpu/rests';
 	import { perfMeter } from '@workbench/gpu/perf';
@@ -688,7 +688,7 @@
 				y: middle,
 				what: { text },
 				px: sizeOf(name),
-				ink: faded(unnamed(name) ? quiet : ink),
+				ink: faded(isUnnamed(name) ? quiet : ink),
 				halo: faded(halo),
 			});
 			placedNames.push({ ...placed, name, cut: text !== name.text });
@@ -700,8 +700,7 @@
 
 	const short = (name: string, chars: number): string =>
 		name.length <= chars ? name : `${name.slice(0, chars - 1).trimEnd()}…`;
-	const unnamed = (name: MapName): boolean => name.text.startsWith('#') && name.number === null;
-	const sizeOf = (name: MapName): number => (unnamed(name) ? UNNAMED_PX : MAP_NAME_PX);
+	const sizeOf = (name: MapName): number => (isUnnamed(name) ? UNNAMED_PX : MAP_NAME_PX);
 	/** The names as they were last drawn. */
 	type PlacedName = PlacedLabel & { name: MapName; cut: boolean };
 	let placedNames: PlacedName[] = [];

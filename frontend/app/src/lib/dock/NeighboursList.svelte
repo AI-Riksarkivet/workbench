@@ -101,7 +101,7 @@
 {#if of === null || asked === null}
 	{@render nothing(
 		'Nothing selected',
-		'Select a result, or a point of the Atlas, to list the items nearest it.',
+		'Select a result, or a point on the map, to list the items nearest it.',
 	)}
 {:else}
 	<div class="flex h-full min-h-0 flex-col" data-neighbours-of={hitKey(of)}>

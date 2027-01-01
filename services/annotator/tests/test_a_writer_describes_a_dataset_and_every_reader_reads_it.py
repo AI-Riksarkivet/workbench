@@ -565,7 +565,7 @@ def _stated(graph: dict[str, Any]) -> dict[str, Any]:
                 (
                     "atlas-groups-alone",
                     {"search.atlas_cluster": "item_id"},
-                    "search.atlas_cluster: groups the points of an atlas: name their x and y, or leave it out",
+                    "search.atlas_cluster: groups the points of a map: name their x and y, or leave it out",
                 ),
                 (
                     "atlas-x-twice",

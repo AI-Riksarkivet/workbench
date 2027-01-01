@@ -243,7 +243,7 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 				.split(' ')
 				.map((id) => tab.ownerDocument.getElementById(id)?.textContent?.trim() ?? '');
 		});
-	await expect.poll(graphGroup).toEqual(['Atlas', 'Graph', 'Tree']);
+	await expect.poll(graphGroup).toEqual(['Map', 'Graph', 'Tree']);
 
 	const popout = await popOut(page, 'Graph');
 	await expect(graphTab).toHaveCount(0);
@@ -251,7 +251,7 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 
 	await expect
 		.poll(graphGroup, { message: 'the tabs of Graph’s group, the popout closed' })
-		.toEqual(['Atlas', 'Graph', 'Tree']);
+		.toEqual(['Map', 'Graph', 'Tree']);
 	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
 	// The focus is on the panel come back, as a sidebar row leaves it, not on the control that sent it out.
 	await expect(page.locator('[data-dock-panel="graph"]')).toBeFocused();
@@ -260,17 +260,17 @@ test('a closed popout docks its panel back where it left, in front, and the stor
 	await page.reload();
 	await expect
 		.poll(graphGroup, { message: 'the tabs of Graph’s group, reloaded' })
-		.toEqual(['Atlas', 'Graph', 'Tree']);
+		.toEqual(['Map', 'Graph', 'Tree']);
 	await expect(graphTab).toHaveAttribute('aria-selected', 'true');
 });
 
 /** The columns the dock holds with the inspector's Player alone on its right. */
-const THREE_COLUMNS = [['Results'], ['Atlas', 'Graph', 'Tree'], ['Player']];
+const THREE_COLUMNS = [['Results'], ['Map', 'Graph', 'Tree'], ['Player']];
 
 /** Open a document, whose Player and what else the inspector holds stand beside the views, and close all but the Player. */
 async function openPlayerAlone(page: Page): Promise<void> {
 	await page.getByRole('list', { name: 'Documents' }).getByRole('button').first().click();
-	await page.getByRole('button', { name: 'Close Row' }).click();
+	await page.getByRole('button', { name: 'Close Values' }).click();
 	await page.getByRole('button', { name: 'Close Similar' }).click();
 }
 
@@ -980,7 +980,7 @@ test('a view saved with nothing selected is not one changed since for the item o
 	await expect(first).toBeVisible();
 	await newView(page, 'Nothing open');
 	await first.click();
-	await tab(page, 'Row').click();
+	await tab(page, 'Values').click();
 	await expect(page.locator('[data-dock-panel="row"]')).toBeVisible();
 	await expect(picker).toHaveAccessibleName('View: Nothing open');
 

@@ -144,7 +144,9 @@
 						<Button
 							size="sm"
 							disabled={!!busy || !mayPublish || !exportable}
-							title={reach.store && !frozen ? 'A project is exported once it is frozen' : undefined}
+							title={reach.store && !frozen
+								? 'A project is exported once its labeling is closed'
+								: undefined}
 							onclick={() => void exportTo(target.target_id)}
 							data-testid="export-to-target"
 						>
