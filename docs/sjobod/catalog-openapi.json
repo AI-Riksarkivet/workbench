@@ -3049,7 +3049,7 @@
         "type": "object"
       },
       "CommitOfProject": {
-        "description": "One commit of a project's table: the version it wrote, what it did, who made it and under which run.\n\n`table` is the table's name now, or the last one recorded when `standing` is false because the table was dropped.\n`branch` is null for main.",
+        "description": "One commit of a project's table: the version it wrote, what it did, who made it and under which run.\n\n`table` is the table's name now, or the last one recorded when `standing` is false because the table was dropped.\n`branch` is null for main. `person` is who gave the `permit` the author wrote under, both null when it wrote under none.",
         "properties": {
           "author": {
             "anyOf": [
@@ -3103,6 +3103,28 @@
           "operation": {
             "title": "Operation",
             "type": "string"
+          },
+          "permit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person"
           },
           "run_id": {
             "anyOf": [
@@ -3421,6 +3443,8 @@
           "table_tag_deleted",
           "erasure_release_scheduled",
           "principal_deleted",
+          "permit_made",
+          "permit_ended",
           "role_created",
           "role_updated",
           "role_deleted",
@@ -3444,6 +3468,7 @@
           "namespace",
           "table",
           "principal",
+          "permit",
           "role",
           "label"
         ],
@@ -8365,6 +8390,29 @@
             ],
             "title": "Operation"
           },
+          "permit": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person"
+          },
           "predicate": {
             "anyOf": [
               {
@@ -9216,7 +9264,7 @@
         "type": "object"
       },
       "LinkCommit": {
-        "description": "The newest commit that declared a link, with the version and branch of the input it read.",
+        "description": "The newest commit that declared a link, with the version and branch of the input it read.\n\n`person` is who gave the `permit` the author wrote under, both null when it wrote under none.",
         "properties": {
           "author": {
             "anyOf": [
@@ -9288,6 +9336,28 @@
               }
             ],
             "title": "Operation"
+          },
+          "permit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person"
           },
           "ref": {
             "anyOf": [
@@ -10793,6 +10863,248 @@
         "title": "OptimizeIndicesOptions",
         "type": "object"
       },
+      "PermitEnded": {
+        "description": "How a permit ended before its time.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who ended it, for that person, and for the estate admin reading another person's permit; else null.",
+            "title": "By"
+          },
+          "how": {
+            "$ref": "#/components/schemas/PermitEnding",
+            "description": "Whether its person ended it, an administrator, or the offboarding of its person or its account."
+          }
+        },
+        "required": [
+          "at",
+          "how"
+        ],
+        "title": "PermitEnded",
+        "type": "object"
+      },
+      "PermitEnding": {
+        "enum": [
+          "person",
+          "administrator",
+          "offboarding"
+        ],
+        "type": "string"
+      },
+      "PermitKind": {
+        "enum": [
+          "table",
+          "namespace"
+        ],
+        "type": "string"
+      },
+      "PermitObject": {
+        "description": "A table or a namespace a permit covers.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PermitKind"
+          },
+          "name": {
+            "description": "Its name when the permit was made. It may have been renamed or dropped since; the permit covers the object, not the name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "rung": {
+            "$ref": "#/components/schemas/PermitRung"
+          },
+          "uuid": {
+            "title": "Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "uuid",
+          "name",
+          "rung"
+        ],
+        "title": "PermitObject",
+        "type": "object"
+      },
+      "PermitObjectRequest": {
+        "additionalProperties": false,
+        "description": "A table or a namespace the permit covers. A namespace covers what is beneath it.",
+        "properties": {
+          "id": {
+            "description": "Its name, `<warehouse>$<namespace>$<table>` or `<warehouse>$<namespace>`. Read once: a rename does not change it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PermitKind"
+          },
+          "rung": {
+            "$ref": "#/components/schemas/PermitRung",
+            "description": "The most the account may do there: see its metadata, read its rows, or write them."
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "rung"
+        ],
+        "title": "PermitObjectRequest",
+        "type": "object"
+      },
+      "PermitPage": {
+        "description": "A page of permits, the latest made first, and the token for the next page if there is one.",
+        "properties": {
+          "page_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Token"
+          },
+          "permits": {
+            "items": {
+              "$ref": "#/components/schemas/PermitView"
+            },
+            "title": "Permits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "permits"
+        ],
+        "title": "PermitPage",
+        "type": "object"
+      },
+      "PermitRequest": {
+        "additionalProperties": false,
+        "description": "A permit to make. The person is the caller.",
+        "properties": {
+          "account": {
+            "description": "The machine account, `<idp-id>~<subject>` as grants name it.",
+            "title": "Account",
+            "type": "string"
+          },
+          "ends_at": {
+            "description": "When it ends, with a time zone: in the future, and at most 24 hours away.",
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/PermitObjectRequest"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Objects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "objects",
+          "ends_at"
+        ],
+        "title": "PermitRequest",
+        "type": "object"
+      },
+      "PermitRung": {
+        "enum": [
+          "describer",
+          "reader",
+          "writer"
+        ],
+        "type": "string"
+      },
+      "PermitState": {
+        "enum": [
+          "standing",
+          "ended",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "PermitView": {
+        "description": "A permit, as much of it as the caller may see.",
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PermitEnded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "made_at": {
+            "format": "date-time",
+            "title": "Made At",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/PermitObject"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "objects_not_shown": {
+            "description": "How many more objects it covers, in projects the caller does not administer.",
+            "title": "Objects Not Shown",
+            "type": "integer"
+          },
+          "person": {
+            "title": "Person",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PermitState",
+            "description": "`expired` is a permit that ran out; `ended` one that somebody ended before."
+          }
+        },
+        "required": [
+          "id",
+          "person",
+          "account",
+          "state",
+          "made_at",
+          "ends_at",
+          "objects",
+          "objects_not_shown"
+        ],
+        "title": "PermitView",
+        "type": "object"
+      },
       "PhraseQuery": {
         "description": "PhraseQuery",
         "properties": {
@@ -11540,6 +11852,46 @@
           },
           "instance": {
             "description": "The W3C trace id of the request, which finds the error's log line",
+            "type": "string"
+          },
+          "permit_field": {
+            "description": "The field of the request that a permit was not made for; absent where it is none of them",
+            "enum": [
+              "account",
+              "objects",
+              "ends_at"
+            ],
+            "type": "string"
+          },
+          "permit_object": {
+            "description": "With `permit_field` `objects`, the place of the object in the list, from 0",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "permit_refusal": {
+            "description": "Why a permit was not made. `not_held` is said alike of an object that does not exist, one the caller may not see and one where the caller lacks the rung",
+            "enum": [
+              "not_held",
+              "not_a_machine_account",
+              "not_a_name",
+              "outside_a_namespace",
+              "named_twice",
+              "warehouse_deactivated",
+              "ends_in_the_past",
+              "ends_too_late",
+              "account_offboarded",
+              "account_at_limit",
+              "person_offboarded",
+              "person_at_limit"
+            ],
+            "type": "string"
+          },
+          "permit_state": {
+            "description": "How the caller's own permit stopped standing: somebody ended it, or it ran out",
+            "enum": [
+              "ended",
+              "expired"
+            ],
             "type": "string"
           },
           "status": {
@@ -14805,7 +15157,7 @@
         "type": "object"
       },
       "VersionProvenance": {
-        "description": "The commit behind one version of a table: what it did, who made it, under which run, and what it read.\n\n`complete` is false when an input was left out because the caller may not see it.",
+        "description": "The commit behind one version of a table: what it did, who made it, under which run, and what it read.\n\n`person` is who gave the `permit` the author wrote under, both null when it wrote under none. `complete` is false when an\ninput was left out because the caller may not see it.",
         "properties": {
           "author": {
             "anyOf": [
@@ -14870,6 +15222,28 @@
           "operation": {
             "title": "Operation",
             "type": "string"
+          },
+          "permit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person"
           },
           "run_id": {
             "anyOf": [
@@ -15720,7 +16094,7 @@
     },
     "/management/v1/access/principals/{principal}": {
       "delete": {
-        "description": "Offboard a person or account: revoke every grant to it, on any object, and record the deletion.\n\nRequires `can_administer_authz` on the estate. `revoked` counts the grants this call removed. Calling it again revokes\nwhat was granted since and keeps the first deletion's record; one that finds nothing to revoke is not announced again.\n\nRefused with 400 for a malformed principal, for the caller itself, and for a principal that git or the catalog's settings\ndeclare, which must be removed there first; and with 409 (code 14) when it is the last admin of a project. That is\nchecked before anything is revoked, and again for each grant. A call that fails after that leaves some grants revoked:\ncall it again to finish.",
+        "description": "Offboard a person or account: revoke every grant to it, on any object, end its permits and record the deletion.\n\nRequires `can_administer_authz` on the estate. `revoked` counts the grants this call removed. Calling it again revokes\nwhat was granted since and keeps the first deletion's record; one that finds nothing to revoke is not announced again.\nEvery permit the principal gave or was given ends, and it can neither give nor be given another.\n\nRefused with 400 for a malformed principal, for the caller itself, and for a principal that git or the catalog's settings\ndeclare, which must be removed there first; and with 409 (code 14) when it is the last admin of a project. That is\nchecked before anything is revoked, and again for each grant. A call that fails after that leaves some grants revoked:\ncall it again to finish.",
         "operationId": "DeletePrincipal",
         "parameters": [
           {
@@ -18782,7 +19156,7 @@
     },
     "/management/v1/namespace/{id}/access/my-permissions": {
       "post": {
-        "description": "Tell the caller which `can_*` actions it holds on the namespace.\n\nRequires `can_get_metadata`. Refused with 404 (code 1) for no such namespace, 406 where authorization is off, and 503\nwhen the authorization service does not answer.",
+        "description": "Tell the caller which `can_*` actions it holds on the namespace, or under a permit which of them the permit lets it use.\n\nRequires `can_get_metadata`. Refused with 404 (code 1) for no such namespace, 406 where authorization is off, and 503\nwhen the authorization service does not answer.",
         "operationId": "ListMyNamespacePermissions",
         "parameters": [
           {
@@ -18810,6 +19184,24 @@
               ],
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -20344,7 +20736,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -20358,7 +20750,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -20424,9 +20816,462 @@
         ]
       }
     },
+    "/management/v1/permits": {
+      "get": {
+        "description": "List the caller's own permits, the latest made first, a page at a time.\n\nWith `project`, the permits that cover an object in that project: requires `can_administer` on it, or\n`can_administer_authz` on the estate, and anyone else gets a missing project's 404. With `everyone`, every permit:\nrequires `can_administer_authz` on the estate. An administrator sees of each permit only the objects in projects they\nadminister, and how many more it covers.\n\nA permit is listed for at least 90 days after it ended.",
+        "operationId": "ListPermits",
+        "parameters": [
+          {
+            "description": "List the permits that cover an object in this project, for who administers it.",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List the permits that cover an object in this project, for who administers it.",
+              "title": "Project"
+            }
+          },
+          {
+            "description": "List every permit of the estate, for its admin. Not together with `project`.",
+            "in": "query",
+            "name": "everyone",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List every permit of the estate, for its admin. Not together with `project`.",
+              "title": "Everyone",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Token"
+            }
+          },
+          {
+            "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+              "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Permits",
+        "tags": [
+          "permits"
+        ]
+      },
+      "post": {
+        "description": "Give a machine account a permit, in the caller's own name.\n\nRequires that the caller is a person, and holds on every object the rung the permit gives there. The permit is made for\nall its objects or not at all. It lasts at most 24 hours, cannot be changed, and gives the account nothing the caller\nmay not do at the time of a request.\n\nRefused with 400 (code 13) for an account that is a person or was offboarded, an object named twice, a warehouse in\nplace of a namespace, an end that is past or more than 24 hours away, a person that has 1,000 permits standing\nalready, and an account that has 10,000. Those last two pass once a permit ends or runs out.\n\nRefused with 403 for a machine account, for a person who was offboarded, for a rung the caller does not hold and for an\nobject in a deactivated warehouse; an object that does not exist or that the caller may not see is answered as at every\ndoor. `permit_refusal` in the problem body says why the permit was not made, `permit_field` which field is at fault, and\n`permit_object` which object, by its place in the list.",
+        "operationId": "MakePermit",
+        "parameters": [
+          {
+            "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+              "title": "Delimiter"
+            }
+          },
+          {
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Make Permit",
+        "tags": [
+          "permits"
+        ]
+      }
+    },
+    "/management/v1/permits/{permit_id}": {
+      "get": {
+        "description": "Return a permit, standing or not.\n\nIts person sees it whole, and so does a caller with `can_administer_authz` on the estate. A caller with\n`can_administer` on the project of an object in it sees the objects in such projects. Anyone else gets the 404 of a\npermit that does not exist.",
+        "operationId": "ReadPermit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "permit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Permit Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+              "title": "Delimiter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Permit",
+        "tags": [
+          "permits"
+        ]
+      }
+    },
+    "/management/v1/permits/{permit_id}/end": {
+      "post": {
+        "description": "End a permit now, whole, for good.\n\nAllowed to everybody who may read it: its person, a caller with `can_administer` on the project of an object in it, and\none with `can_administer_authz` on the estate. Ending one that has ended or run out changes nothing, and answers it as\nit stands.",
+        "operationId": "EndPermit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "permit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Permit Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
+              "title": "Delimiter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "End Permit",
+        "tags": [
+          "permits"
+        ]
+      }
+    },
     "/management/v1/principals/names": {
       "post": {
-        "description": "The name and email behind each principal key the caller may see.\n\nA caller may see itself, the assignees and owners of roles in a project where it holds `can_list_roles`, the members\nof a project where it holds `can_read_assignments`, and whoever committed to a table it may read (`can_read_data`), on\nany branch. An estate admin may see everybody.\n\nA key the caller may not see is answered like an unknown one, with no name and no email. A machine has neither, and a\nperson has them only after calling `GET /management/v1/me`. A malformed key is refused with 400.\n\nFor a caller who reads more tables than OpenFGA lists, `complete` can be false because a hidden key wrote many tables,\nwhich it never is for an unknown key.",
+        "description": "The name and email behind each principal key the caller may see.\n\nA caller may see itself, the assignees and owners of roles in a project where it holds `can_list_roles`, the members\nof a project where it holds `can_read_assignments`, whoever gave a permit on an object in a project it administers, and\nwhoever committed to a table it may read (`can_read_data`), on any branch, or gave the permit such a commit was made\nunder. An estate admin may see everybody.\n\nA key the caller may not see is answered like an unknown one, with no name and no email. A machine has neither, and a\nperson has them only after calling `GET /management/v1/me`. A malformed key is refused with 400.\n\nFor a caller who reads more tables than OpenFGA lists, `complete` can be false because a hidden key wrote many tables,\nwhich it never is for an unknown key.",
         "operationId": "GetPrincipalNames",
         "parameters": [
           {
@@ -22584,7 +23429,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -22598,7 +23443,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -24900,7 +25745,7 @@
     },
     "/management/v1/table/{id}/access/my-permissions": {
       "post": {
-        "description": "Tell the caller which `can_*` actions it holds on the table.\n\nRequires `can_get_metadata`. Refused with 404 (code 4) for no such table, 406 where authorization is off, and 503 when\nthe authorization service does not answer.",
+        "description": "Tell the caller which `can_*` actions it holds on the table, or under a permit which of them the permit lets it use.\n\nRequires `can_get_metadata`. Refused with 404 (code 4) for no such table, 406 where authorization is off, and 503 when\nthe authorization service does not answer.",
         "operationId": "ListMyTablePermissions",
         "parameters": [
           {
@@ -24928,6 +25773,24 @@
               ],
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -25896,7 +26759,7 @@
     },
     "/management/v1/table/{id}/credentials": {
       "post": {
-        "description": "Vend a short-lived storage credential for one table.\n\nRequires the permission of the tier asked for. With `mode` `direct`, the answer holds storage options limited to\nthe table's files, the table's `location`, and the version a writer's commit follows. With `mode` `server_mediated`\nit holds no credential: read and write the table through its data endpoints. That is the answer for a table with a\nclassified column, except in the `maintain` tier, for one that keeps files where no credential can be given, and in\nan estate that vends none.\n\nRefused with 404 when the branch does not exist, and when the table does not or the caller cannot see it (403 where\nthe caller sees nothing above it); with 409 when the table was replaced while the call ran, when it refers\nto a storage location the catalog has not approved for it, and for the `maintain` tier when its maintenance policy\nkeeps the whole history (code 19); and with 503 when the store does not issue the credential.",
+        "description": "Vend a short-lived storage credential for one table.\n\nRequires the permission of the tier asked for. With `mode` `direct`, the answer holds storage options limited to\nthe table's files, the table's `location`, and the version a writer's commit follows. With `mode` `server_mediated`\nit holds no credential: read and write the table through its data endpoints. That is the answer in an estate that\nvends none, and in the `read` and `write` tiers for a table with a classified column, for one that reads another\ntable's files, as a clone does, and for one that keeps files where no credential can be given.\n\nRefused with 404 when the branch does not exist, and when the table does not or the caller cannot see it (403 where\nthe caller sees nothing above it); with 409 when the table was replaced while the call ran, when it refers\nto a storage location the catalog has not approved for it, and for the `maintain` tier when its maintenance policy\nkeeps the whole history (code 19); and with 503 when the store does not issue the credential.",
         "operationId": "VendCredentials",
         "parameters": [
           {
@@ -28027,7 +28890,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -28041,7 +28904,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -30117,7 +30980,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -30131,7 +30994,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -31582,7 +32445,7 @@
     },
     "/v1/namespace/{id}/create": {
       "post": {
-        "description": "Create a namespace.\n\nRequires `can_create_namespace` on the warehouse or namespace it is created in; the caller becomes its owner. `mode`\nsays what happens when the namespace exists: `Create`, the default, is refused with 409, `ExistOk` keeps it unchanged\nand grants the caller nothing, and `Overwrite`, which needs `can_delete` on the namespace, drops it when it is empty and\ncreates a new one.\n\nThe property `sjobod.requires_run` set to `true` makes every write that adds data beneath the namespace name its run. Only\nan administrator of the project may declare it, only when the namespace is created, or remove it with an `Overwrite`.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request.\n\nRefused with 400 when the name, `mode` or a property is not valid or the namespace would be nested too deep, 404\nwhen the parent does not exist or the caller cannot see it (403 where the caller sees nothing above it), and 409 when\nan `Overwrite` finds the namespace holding something, protected, or with dropped objects that could still be restored\ninto it. Refused with 409 (code 14), to be sent again, while the parent, or the namespace an `Overwrite` replaces, is\nbeing dropped, or a table in the one it replaces is being renamed.",
+        "description": "Create a namespace.\n\nRequires `can_create_namespace` on the warehouse or namespace it is created in. A person who holds that without a time\nlimit becomes its owner; otherwise the owners above it own it. `mode` says what happens when the namespace exists:\n`Create`, the default, is refused with 409, `ExistOk` keeps it unchanged and grants the caller nothing, and `Overwrite`,\nwhich needs `can_delete` on the namespace, drops it when it is empty and creates a new one.\n\nThe property `sjobod.requires_run` set to `true` makes every write that adds data beneath the namespace name its run. Only\nan administrator of the project may declare it, only when the namespace is created, or remove it with an `Overwrite`.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request.\n\nRefused with 400 when the name, `mode` or a property is not valid or the namespace would be nested too deep, 404\nwhen the parent does not exist or the caller cannot see it (403 where the caller sees nothing above it), and 409 when\nan `Overwrite` finds the namespace holding something, protected, or with dropped objects that could still be restored\ninto it. Refused with 409 (code 14), to be sent again, while the parent, or the namespace an `Overwrite` replaces, is\nbeing dropped, or a table in the one it replaces is being renamed.",
         "operationId": "CreateNamespace",
         "parameters": [
           {
@@ -31613,7 +32476,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -31627,7 +32490,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -31801,6 +32664,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -31964,7 +32845,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -31978,7 +32859,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -32152,6 +33033,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -32277,7 +33176,7 @@
     },
     "/v1/namespace/{id}/list": {
       "get": {
-        "description": "List the namespaces directly inside a namespace, or the warehouses at the root.\n\nRequires `can_get_metadata` on the namespace. Only the namespaces the caller holds `can_get_metadata` on are answered,\nin name order. A page may be short, or empty, while more namespaces follow: read on while the answer has a `page_token`.",
+        "description": "List the namespaces directly inside a namespace, or the warehouses at the root.\n\nRequires `can_get_metadata` on the namespace. Only the namespaces the caller holds `can_get_metadata` on are answered,\nin name order. A page may be short, or empty, while more namespaces follow: read on while the answer has a `page_token`.\n\nUnder a permit, only what it covers is answered, and the names that lead to it.",
         "operationId": "ListNamespaces",
         "parameters": [
           {
@@ -32340,6 +33239,24 @@
               ],
               "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
               "title": "Limit"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -32456,7 +33373,7 @@
     },
     "/v1/namespace/{id}/table/list": {
       "get": {
-        "description": "List the tables directly inside a namespace.\n\nRequires `can_get_metadata` on the namespace. Only the tables the caller holds `can_get_metadata` on are answered, in\nname order. `include_declared=false` leaves out the tables that were declared and never written to. A page may be\nshort, or empty, while more tables follow: read on while the answer has a `page_token`.",
+        "description": "List the tables directly inside a namespace.\n\nRequires `can_get_metadata` on the namespace. Only the tables the caller holds `can_get_metadata` on are answered, in\nname order. `include_declared=false` leaves out the tables that were declared and never written to. A page may be\nshort, or empty, while more tables follow: read on while the answer has a `page_token`.\n\nUnder a permit, only the tables it covers are answered.",
         "operationId": "ListTables",
         "parameters": [
           {
@@ -32529,6 +33446,24 @@
               ],
               "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
               "title": "Limit"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -32645,7 +33580,7 @@
     },
     "/v1/table": {
       "get": {
-        "description": "List the tables of every warehouse.\n\nOnly the tables the caller holds `can_get_metadata` on are answered, by full name and in name order.\n`include_declared=false` leaves out the tables that were declared and never written to; one whose bucket is gone or\nrefuses the catalog stays in. A page may be short, or empty, while more tables follow: read on while the answer has a\n`page_token`. The tables of a deactivated warehouse are listed too, though every operation on them except revoking\naccess is refused.\n\nRefused with 503 when a warehouse's storage has to be read and does not answer.",
+        "description": "List the tables of every warehouse.\n\nOnly the tables the caller holds `can_get_metadata` on are answered, by full name and in name order.\n`include_declared=false` leaves out the tables that were declared and never written to; one whose bucket is gone or\nrefuses the catalog stays in. A page may be short, or empty, while more tables follow: read on while the answer has a\n`page_token`. The tables of a deactivated warehouse are listed too, though every operation on them except revoking\naccess is refused. Under a permit, only the tables it covers are answered.\n\nRefused with 503 when a warehouse's storage has to be read and does not answer.",
         "operationId": "ListAllTables",
         "parameters": [
           {
@@ -32709,6 +33644,24 @@
               ],
               "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
               "title": "Limit"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -33156,6 +34109,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -33168,6 +34122,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -33326,6 +34281,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -33338,6 +34294,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -33493,6 +34450,24 @@
               ],
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -34300,6 +35275,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -34433,7 +35426,7 @@
     },
     "/v1/table/{id}/create": {
       "post": {
-        "description": "Create a table from the rows of an Arrow IPC stream.\n\nRequires `can_create_table` on the namespace; the caller becomes the table's owner. `mode` says what happens when the\ntable exists: `Create`, the default, is refused with 409, `ExistOk` keeps it unchanged, and `Overwrite`, which needs\n`can_drop` on the table, replaces its rows and schema in a new version, keeping its grants and earlier versions. A\nprotected table can be overwritten, since protection only stops a drop. `properties` is a JSON object of strings.\n\n`data_base`, which may be repeated, spreads the table's files over other buckets, and `external_blob_base` names one\nlocation its blob columns may point into. The catalog must have approved each.\n\nThe `x-sjobod-*` headers name the run that writes the table and the tables it read. A namespace may require them.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request, and with 409 (code 14) when it is not known\nwhether an `Overwrite` sent under it was written: read the table, then use a new key.\n\nRefused with 400 when the body is not an Arrow IPC stream, when `storage_options` are sent, when the properties ask\nfor a format other than Lance, and when a field has the key `lance-encoding:packed` or `packed`, or a property the\nfirst of them, since Lance can answer a read of one field of a packed struct with another field's values. Refused with\n404 when the namespace does not exist or the caller cannot see it (403 where the caller sees nothing above it).",
+        "description": "Create a table from the rows of an Arrow IPC stream.\n\nRequires `can_create_table` on the namespace. A person who holds that without a time limit becomes the table's owner;\notherwise the namespace's owners own it. `mode` says what happens when the table exists: `Create`, the default, is\nrefused with 409, `ExistOk` keeps it unchanged, and `Overwrite`, which needs `can_drop` on the table, replaces its rows\nand schema in a new version, keeping its grants and earlier versions. A protected table can be overwritten, since\nprotection only stops a drop. `properties` is a JSON object of strings.\n\n`data_base`, which may be repeated, spreads the table's files over other buckets, and `external_blob_base` names one\nlocation its blob columns may point into. The catalog must have approved each.\n\nThe `x-sjobod-*` headers name the run that writes the table and the tables it read. A namespace may require them.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request, and with 409 (code 14) when it is not known\nwhether an `Overwrite` sent under it was written: read the table, then use a new key.\n\nRefused with 400 when the body is not an Arrow IPC stream, when `storage_options` are sent, when the properties ask\nfor a format other than Lance, and when a field has the key `lance-encoding:packed` or `packed`, or a property the\nfirst of them, since Lance can answer a read of one field of a packed struct with another field's values. Refused with\n404 when the namespace does not exist or the caller cannot see it (403 where the caller sees nothing above it).",
         "operationId": "CreateTable",
         "parameters": [
           {
@@ -34514,7 +35507,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -34528,11 +35521,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -34545,6 +35539,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           },
@@ -35064,7 +36059,7 @@
     },
     "/v1/table/{id}/declare": {
       "post": {
-        "description": "Reserve a name and a storage location for a table that has no data yet.\n\nRequires `can_create_table` on the namespace; the caller becomes the table's owner. The catalog chooses the location and\nanswers it, with storage credentials to write the table there unless `vend_credentials` is false. Where the catalog\ngives out credentials, `storage_options` name the store in every answer and hold a key only when one is vended. The\ntable exists once its first version is committed.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response, without its `storage_options`. The key is refused with 400 for any other request.\n\nRefused with 400 when the request names a `location` or asks for a format other than Lance, 404 when the namespace\ndoes not exist or the caller cannot see it (403 where the caller sees nothing above it), 406 when it sends other\n`properties`, which a declaration cannot keep, and 409 when the name is taken. When credentials were asked for and\ncannot be issued, the declaration is undone.",
+        "description": "Reserve a name and a storage location for a table that has no data yet.\n\nRequires `can_create_table` on the namespace. A person who holds that without a time limit becomes the table's owner;\notherwise the namespace's owners own it. The catalog chooses the location and answers it, with storage credentials to\nwrite the table there unless `vend_credentials` is false. Where the catalog gives out credentials, `storage_options`\nname the store in every answer and hold a key only when one is vended. The table exists once its first version is\ncommitted.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response, without its `storage_options`. The key is refused with 400 for any other request.\n\nRefused with 400 when the request names a `location` or asks for a format other than Lance, 404 when the namespace\ndoes not exist or the caller cannot see it (403 where the caller sees nothing above it), 406 when it sends other\n`properties`, which a declaration cannot keep, and 409 when the name is taken. When credentials were asked for and\ncannot be issued, the declaration is undone.",
         "operationId": "DeclareTable",
         "parameters": [
           {
@@ -35095,7 +36090,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -35109,7 +36104,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -35285,7 +36280,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -35299,11 +36294,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -35316,6 +36312,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -35474,7 +36471,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -35488,7 +36485,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -35623,7 +36620,7 @@
     },
     "/v1/table/{id}/describe": {
       "post": {
-        "description": "Describe a table: its location, its properties and, when asked for, its schema and statistics.\n\nRequires `can_get_metadata` on the table. `version` or `tag` describes an earlier version. `load_detailed_metadata`\nadds the version, schema, statistics and metadata, and `check_declared` says whether the table was only declared\nand never written to. `version` and `tag` are sent in the body. The other two may be sent in the body or the query,\nand the body wins.\n\nTemporary storage credentials are answered too, unless `vend_credentials` is false: the strongest the caller's\npermissions allow. When `vend_credentials` is true a caller who may not read the data is refused with 403, and\ncredentials that cannot be issued fail the request; when it is not set the answer then has none. A table with a\nclassified column is always answered without credentials. Where the catalog gives out credentials, `storage_options`\nname the store in every answer and hold a key only when one is vended.\n\nRefused with 400 when both `version` and `tag` are sent, 404 when the table, version or tag does not exist, and 406 for\na branch other than main, or a tag on one.",
+        "description": "Describe a table: its location, its properties and, when asked for, its schema and statistics.\n\nRequires `can_get_metadata` on the table. `version` or `tag` describes an earlier version. `load_detailed_metadata`\nadds the version, schema, statistics and metadata, and `check_declared` says whether the table was only declared\nand never written to. `version` and `tag` are sent in the body. The other two may be sent in the body or the query,\nand the body wins.\n\nTemporary storage credentials are answered too, unless `vend_credentials` is false: the strongest the caller's\npermissions allow. When `vend_credentials` is true a caller who may not read the data is refused with 403, and\ncredentials that cannot be issued fail the request; when it is not set the answer then has none. A table with a\nclassified column, and one that reads another table's files, as a clone does, are always answered without credentials,\nalso when `vend_credentials` is true. A request under a permit is given read credentials at most,\nwhich end no later than the permit does; with less than 15 minutes left it is given none, and refused with 403 when\n`vend_credentials` is true. Where the catalog gives out credentials, `storage_options` name the store in every\nanswer and hold a key only when one is vended.\n\nRefused with 400 when both `version` and `tag` are sent, 404 when the table, version or tag does not exist, and 406 for\na branch other than main, or a tag on one.",
         "operationId": "DescribeTable",
         "parameters": [
           {
@@ -35699,6 +36696,24 @@
               ],
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -35863,7 +36878,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -35877,7 +36892,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -36026,6 +37041,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -36038,6 +37054,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -36194,6 +37211,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -36347,6 +37382,24 @@
               ],
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],
@@ -36693,6 +37746,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -36705,6 +37759,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -37009,7 +38064,7 @@
     },
     "/v1/table/{id}/insert": {
       "post": {
-        "description": "Insert the rows of an Arrow IPC stream into a table.\n\nRequires `can_write_data` on the table. `mode` is `append`, the default, or `overwrite`, which removes every row of the\nbranch first and keeps the table's schema. A protected table can be overwritten, since protection only stops a drop.\nColumns are matched by name and cast to the table's types.\n\nThe commit records the caller and the run named by the `x-sjobod-*` headers.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nRefused with 400 when the body is not an Arrow IPC stream, when it lacks a column of the table or has another one,\nand when a value cannot be cast; and with 404 when the branch does not exist, and when the table does not or the\ncaller cannot see it (403 where the caller sees nothing above it).",
+        "description": "Insert the rows of an Arrow IPC stream into a table.\n\nRequires `can_write_data` on the table. `mode` is `append`, the default, or `overwrite`, which removes every row of the\nbranch first and keeps the table's schema. A protected table can be overwritten, since protection only stops a drop.\nColumns are matched by name and cast to the table's types.\n\nThe commit records the caller, the permit it acts under with the person who gave it, and the run named by the\n`x-sjobod-*` headers.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nRefused with 400 when the body is not an Arrow IPC stream, when it lacks a column of the table or has another one,\nand when a value cannot be cast; and with 404 when the branch does not exist, and when the table does not or the\ncaller cannot see it (403 where the caller sees nothing above it).",
         "operationId": "InsertIntoTable",
         "parameters": [
           {
@@ -37074,7 +38129,25 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
+          },
+          {
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -37088,11 +38161,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -37105,6 +38179,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           },
@@ -37306,7 +38381,7 @@
     },
     "/v1/table/{id}/merge_insert": {
       "post": {
-        "description": "Merge the rows of an Arrow IPC stream into a table, matching rows by the `on` columns.\n\nRequires `can_write_data` on the table. The `when_*` parameters choose what happens to rows that match, rows only the\nrequest has and rows only the table has; each `_filt` is a SQL condition that narrows the one before it. No index is\nbuilt.\n\nThe commit records the caller and the run named by the `x-sjobod-*` headers.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nA merge that updates rows and leaves columns of the table out reads those columns, unless an index on the `on` column\nfinds the rows. Send every column to have it read none. `when_not_matched_by_source_delete_filt` reads the columns it\nnames for the whole table.\n\nRefused with 400 when the body is not an Arrow IPC stream, a parameter is not valid, or the merge would take more memory\nthan one request may, 404 when the branch does not exist, and when the table does not or the caller cannot see it (403\nwhere the caller sees nothing above it), and 406 when `timeout` is sent, which is not supported. The problem body of a\nmerge refused for its size gives the most rows that fit as `rows_that_fit`, when any do.",
+        "description": "Merge the rows of an Arrow IPC stream into a table, matching rows by the `on` columns.\n\nRequires `can_write_data` on the table. The `when_*` parameters choose what happens to rows that match, rows only the\nrequest has and rows only the table has; each `_filt` is a SQL condition that narrows the one before it. No index is\nbuilt.\n\nThe commit records the caller, the permit it acts under with the person who gave it, and the run named by the\n`x-sjobod-*` headers.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response and writes nothing. The key is refused with 400 for any other request.\n\nA merge that updates rows and leaves columns of the table out reads those columns, unless an index on the `on` column\nfinds the rows. Send every column to have it read none. `when_not_matched_by_source_delete_filt` reads the columns it\nnames for the whole table.\n\nRefused with 400 when the body is not an Arrow IPC stream, a parameter is not valid, or the merge would take more memory\nthan one request may, 404 when the branch does not exist, and when the table does not or the caller cannot see it (403\nwhere the caller sees nothing above it), and 406 when `timeout` is sent, which is not supported. The problem body of a\nmerge refused for its size gives the most rows that fit as `rows_that_fit`, when any do.",
         "operationId": "MergeInsertIntoTable",
         "parameters": [
           {
@@ -37483,7 +38558,25 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
+          },
+          {
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -37497,11 +38590,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -37514,6 +38608,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           },
@@ -37744,6 +38839,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -37870,7 +38983,7 @@
     },
     "/v1/table/{id}/register": {
       "post": {
-        "description": "Register a table that already exists in storage under a name.\n\nRequires `can_register_table` on the namespace, which a `modifier` holds, and on its warehouse, which a `registrar` or\na `modifier` of the warehouse holds, since the files may lie anywhere in its bucket. The caller becomes the table's\nowner. `location` is a path relative to the storage root of the namespace. The data stays where it is, and from then\non belongs to this table alone. A shallow clone may be registered by a caller who may read and tag each table it was\ncloned from.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request.\n\nRefused with 400 when the location is outside the storage root, inside storage the catalog reserves or part of\nanother table, one in the trash included; when it is too long for a write credential to name, in which case the error\nsays how many characters fit; or when the table there mixes data file versions, was created without stable row ids, or\nreads files from a location the catalog has not approved. It is refused with 403 when the table is a clone of one the\ncaller may not read or tag, 404 when the namespace does not exist or the caller cannot see it (403 where the caller\nsees nothing above it), 406 when the table uses a Lance feature the catalog does not support or the request sends\n`properties` or the mode `Overwrite`, and 409 when the name is taken, or (code 14) while another request is changing\nthe table or the namespace; retry that one. A refused registration leaves nothing behind. When undoing it fails, the\nerror says so and the catalog finishes later.",
+        "description": "Register a table that already exists in storage under a name.\n\nRequires `can_register_table` on the namespace, which a `modifier` holds, and on its warehouse, which a `registrar` or\na `modifier` of the warehouse holds, since the files may lie anywhere in its bucket. A person who holds both without a\ntime limit becomes the table's owner; otherwise the namespace's owners own it. `location` is a path relative to the\nstorage root of the namespace. The data stays where it is, and from then on belongs to this table alone. A shallow\nclone may be registered by a caller who may read and tag each table it was cloned from.\n\nSend an `Idempotency-Key` header holding a UUID to retry safely: the same request sent again under it is answered with\nthe first response. The key is refused with 400 for any other request.\n\nRefused with 400 when the location is outside the storage root, inside storage the catalog reserves or part of\nanother table, one in the trash included; when it is too long for a write credential to name, in which case the error\nsays how many characters fit; or when the table there mixes data file versions, was created without stable row ids, or\nreads files from a location the catalog has not approved. It is refused with 403 when the table is a clone of one the\ncaller may not read or tag, 404 when the namespace does not exist or the caller cannot see it (403 where the caller\nsees nothing above it), 406 when the table uses a Lance feature the catalog does not support or the request sends\n`properties` or the mode `Overwrite`, and 409 when the name is taken, or (code 14) while another request is changing\nthe table or the namespace; retry that one. A refused registration leaves nothing behind. When undoing it fails, the\nerror says so and the catalog finishes later.",
         "operationId": "RegisterTable",
         "parameters": [
           {
@@ -37901,7 +39014,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -37915,7 +39028,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -38084,7 +39197,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -38098,7 +39211,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           }
@@ -38267,7 +39380,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -38281,11 +39394,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -38298,6 +39412,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -38474,6 +39589,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -38486,6 +39602,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -39616,7 +40733,7 @@
             }
           },
           {
-            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+            "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -39630,11 +40747,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
+              "description": "Optional; a UUID. The same request resent under the key within a day of the first is answered with the first request's response and applies nothing. The same request means the same body bytes, query parameters and x-sjobod-* headers: the same JSON with other spacing is a different one. The key sent with a different request, or for another operation or object, is refused 400 (code 13); one sent while the first request still runs is refused 409 (code 14). A key used under one permit is another key under any other, and under none. If the first request ended without an answer, the resend is answered with the first request's response where the catalog can prove that its change was made: a table's create, declare, register, rename, deregister, undrop or recoverable drop, a namespace's create or undrop, and an insert, merge_insert, update or delete. It is refused 409 (code 14) while the catalog has yet to complete or undo what the first request left unfinished, which takes it about 15 minutes: send it again under the same key. It is refused 409 (code 14) too where the outcome cannot be known and running again could apply the change twice (a restore, a table's create with mode=Overwrite, a namespace's drop, a project's or a warehouse's delete, a permit's make), or where the name now names another object: read the object, then send a new key. In every other case the resend runs again on what it finds, so it may be refused because the first request's change stands, or apply again if another request undid it in between.",
               "title": "Idempotency-Key"
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -39647,6 +40765,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -39805,6 +40924,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -39817,6 +40937,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -39975,6 +41096,7 @@
             }
           },
           {
+            "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
             "in": "header",
             "name": "x-lance-originator",
             "required": false,
@@ -39987,6 +41109,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The person a service writes for, as a principal key. Ignored in a request under a permit, whose person is known.",
               "title": "X-Lance-Originator"
             }
           }
@@ -40307,6 +41430,24 @@
               "description": "The separator used in the identifier. Must be `$`, the default; any other is refused with 400.",
               "title": "Delimiter"
             }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
+            }
           }
         ],
         "requestBody": {
@@ -40536,6 +41677,24 @@
               ],
               "description": "The most results to answer. An absent limit, or one above 1000, answers at most 1000 results and a page_token that continues the listing. Zero and below are refused with 400.",
               "title": "Limit"
+            }
+          },
+          {
+            "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+            "in": "header",
+            "name": "x-lance-permit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The id of the permit a machine account acts under. The request is then answered as far as the permit, the account's own grants and the grants of the person who gave the permit all reach.",
+              "title": "X-Lance-Permit"
             }
           }
         ],

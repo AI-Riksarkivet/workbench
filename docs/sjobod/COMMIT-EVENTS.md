@@ -319,7 +319,7 @@ as the announcement's `parent` run facet.
   version between `catalog.commitReconcile.graceSeconds` and `horizonSeconds` old (10 minutes to a day by default) that
   has no provenance row. It reads the tables a door committed to lately; a walk of every table
   (`catalog.commitReconcile.walkPeriodSeconds`, hourly by default) does the same. The re-announcement names the same
-  commit, version, author and originator as the write's own would, a versioned dataset change with its commit's time as
+  commit, version, author, originator and permit as the write's own would, a versioned dataset change with its commit's time as
   `eventTime`. A run id is derived from the commit, so both are one run and carry one envelope id, whichever arrives
   first, and the stream may hold the event twice under it. Two commits that held one version number carry two ids
   (§ A restore), and two bounded cases give one commit a second id (§ Run ids across releases).
@@ -409,7 +409,8 @@ emitted):
 | --- | --- |
 | `eventType` | the run's state: `COMPLETE`, `FAIL` and `ABORT` end it |
 | `run.facets.sjobod_author.sub` | the run's verified author, `<idp-id>~<user id>`: the person the catalog authenticated for the commit, which only the catalog may sign for, or the signer itself for a service's own run ([LINEAGE.md](LINEAGE.md) § Signed events). `sjobod_author.name` and an `ownership` facet are attribution, never an address |
-| `run.facets.sjobod_lance.originator` | the person a run was done for, when a service authored it as itself |
+| `run.facets.sjobod_lance.originator` | the person a run was done for, when a service authored it as itself. Beside a `permit` it is the person who gave that permit, which the catalog checked; without one it is what the service claimed |
+| `run.facets.sjobod_lance.permit` | the id of the permit the author wrote under ([ADR 0244](adr/0244-an-account-can-be-held-to-act-only-under-a-permit.md)); it names nobody to tell |
 | `run.facets.sjobod_lance.project` | the tenant the run wrote in, whose members may choose to watch it; a run without one reaches no watcher |
 | `outputs[].facets.sjobod_lance.tableUuid` | each table the run wrote, as the object `table:<tableUuid>` every check is asked on; an output without one names no object a grant could reach |
 
@@ -434,7 +435,8 @@ percent-encoded, which `fga_ids.subject_of` decodes, or a userset):
 | --- | --- |
 | `grant_added`, `grant_revoked` | the principal or userset the grant names; `extra.relation` is the rung and `object_id` the object, with the name of a table or namespace in `object_name` where it could be read; `extra.project` is the role's project where a role's door changed who is in the role or owns it; `extra.condition` and `extra.condition_context` name the time box of one held in a box |
 | `erasure_release_scheduled` | one event per person the release costs (the erasure's requester and each table owner), with the deadline in `extra.due_at` |
-| `principal_deleted` | the principal the estate admin offboarded: nobody is left to tell, so a notifier erases what it keeps for them |
+| `principal_deleted` | the principal the estate admin offboarded: nobody is left to tell, so a notifier erases what it keeps for them. The relay sends it, some 5 to 15 seconds after the offboarding, and after every `permit_ended` owed before it, this offboarding's and earlier ones |
+| `permit_made`, `permit_ended` | the person who gave the permit; `object_id` is `permit:<uuid>` and `extra.account` the machine account it is for. A made one has `extra.ends_at`, an ended one `extra.how` (`person`, `administrator` or `offboarding`). Neither names what the permit covers, and one that runs out is not announced |
 
 An event's `actor` is who made the change, spelled as `extra.subject` is: the OpenFGA user of the caller the catalog
 authenticated, which every grant naming that caller holds, so an actor, a subject and a grant name one person by one
@@ -507,7 +509,7 @@ event rides the envelope its first publish rode.
 
 A client reads these events with no import from the lakehouse: this section and the facet schemas
 (`spec/facets/sjobod/`) are the contract. Inside the lakehouse, its producers and doors share one definition of each name:
-the modules `cloud_events`, `control_events`, `lineage_events`, `openlineage_models` and `signature_doors` of
+the modules `cloud_events`, `control_events`, `lineage_events`, `openlineage_models` and `signature_settings` of
 `lakehouse.events`, and the address rule in `lakehouse.governed.subjects`.
 
 ### An event's identity
