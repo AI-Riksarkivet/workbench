@@ -57,7 +57,7 @@ _Lives in_: `viewer.services.plain_rows`; the Rows and Row panels; `#lib/plain`.
 _Avoid_: raw table, unstamped dataset
 
 **Set-up**:
-A person's choice of a plain table's columns for its Map, Graph or Tree, confirmed before anything is drawn and kept
+A person's choice of a plain table's columns for its Atlas, Graph or Tree, confirmed before anything is drawn and kept
 in a saved view. It writes nothing to the source.
 _Lives in_: `viewer.services.derived_views`; `#lib/plain/SetupForm.svelte`.
 _Avoid_: config, mapping
@@ -76,21 +76,20 @@ _Avoid_: workspace, layout manager, dockview
 
 **Panel**:
 One view inside the dock, of one of three things: every item of the dataset (Results, called Rows on a plain table,
-Map, Graph, Tree), the item selected (Player, Values, Similar), or the tables behind them (Query, Schema, Load times).
+Atlas, Graph, Tree), the item selected (Player, Values, Similar), or the tables behind them (Query, Schema, Load times).
 The dock's menu lists every one under those headings, each said to be for something; the sidebar lists the views of all
 items and of the tables, since the others open with what they show. A panel the dataset cannot
 feed is offered disabled with its reason.
 _Lives in_: `PANELS` in `#lib/dock/layout.ts`, `#lib/dock/panels`; `panelGates` in `#lib/explore/pane-capabilities.ts`.
 _Avoid_: pane, widget, tab (a tab is a panel's handle)
 
-**Map**:
-The panel that draws every item as a point, near the items it is like. In the code, the addresses and the descriptor it is
-the _atlas_.
+**Atlas**:
+The panel that draws every item as a point, near the items it is like. What it draws is its map.
 _Lives in_: `@workbench/atlas`; `#lib/atlas/DatasetMap.svelte`; `services/viewer`'s `/api/atlas` doors.
-_Avoid_: atlas (on a screen), embedding view, scatter plot
+_Avoid_: Map (as the panel's name), embedding view, scatter plot
 
-**Group** (a map's):
-Items a map's own column puts together, drawn in one colour. One whose column holds only a number is called by it, "Group 2".
+**Group** (an atlas's):
+Items an atlas's own column puts together, drawn in one colour. One whose column holds only a number is called by it, "Group 2".
 _Lives in_: `frontend/packages/atlas/src/atlas-names.ts`; the descriptor's `atlas_cluster`.
 _Avoid_: cluster (on a screen), topic (a topic has a name of its own and a place in a tree)
 
@@ -113,15 +112,15 @@ _Avoid_: graph config, clip, chunk (a passage)
 
 **Filter**:
 What an item, or a plain table's row, must meet to be listed or lit: a column, an operator its type offers and a value.
-A dataset has one set of them, shared by its Results and its Map (a plain table's Rows and Map); a topic chosen in
-the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Map lights all of them.
+A dataset has one set of them, shared by its Results and its Atlas (a plain table's Rows and Atlas); a topic chosen in
+the Tree is one. Every row that meets them, and the words searched for, is a _match_: the Atlas lights all of them.
 What is selected, on the map or by the graph or a query, is narrowed by them too.
 _Lives in_: `workbench.lancekit.row_filters`, `viewer.services.matches`; `#lib/explore/filters`, `#lib/atlas/lit.svelte.ts`.
 _Avoid_: where clause, facet, query (what the Query panel asks)
 
 **Graph selection**:
 The rows one or several of a graph's nodes are mentioned in (an entity picked, what an expansion added, a node and its
-neighbours, a path followed), listed as the results in place of a search, lit in the Map and sent to a project like any others.
+neighbours, a path followed), listed as the results in place of a search, lit in the Atlas and sent to a project like any others.
 _Lives in_: `explore.mapSelection`; `POST /api/graph/rows`.
 _Avoid_: entity filter
 

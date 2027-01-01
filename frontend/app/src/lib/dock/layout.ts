@@ -51,7 +51,7 @@ export const PANELS = [
 	{
 		id: 'atlas',
 		of: 'all',
-		title: 'Map',
+		title: 'Atlas',
 		about: 'Every item as a point, similar ones close together',
 	},
 	{

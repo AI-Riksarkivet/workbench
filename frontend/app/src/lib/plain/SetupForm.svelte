@@ -372,7 +372,7 @@
 	const checkRead = $derived(check === null ? null : (check.graph ?? check.tree ?? null));
 
 	const TITLES: Record<SetupPanel, string> = {
-		atlas: 'Set up the map',
+		atlas: 'Set up the atlas',
 		graph: 'Set up the graph',
 		tree: 'Set up the tree',
 	};
@@ -635,7 +635,7 @@
 			{/if}
 			<Button type="submit" size="sm" disabled={'missing' in result}>
 				{panel === 'atlas'
-					? 'Draw the map'
+					? 'Draw the atlas'
 					: panel === 'graph'
 						? 'Draw the graph'
 						: 'Draw the tree'}

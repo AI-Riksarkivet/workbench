@@ -77,7 +77,7 @@ export function plainLinkFor(params: Pick<URLSearchParams, 'get' | 'getAll' | 'h
 				thumbs: false,
 				setupProblem: [
 					read.setupProblem,
-					'the map’s pictures are for a dataset whose descriptor declares frames or thumbnails, and this table has none',
+					'the atlas’s pictures are for a dataset whose descriptor declares frames or thumbnails, and this table has none',
 				]
 					.filter(Boolean)
 					.join('; and '),

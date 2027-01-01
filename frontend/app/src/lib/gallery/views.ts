@@ -29,7 +29,7 @@ const inWords = (capability: string): string => {
 
 export function viewsOf(facts: Facts): View[] {
 	const atlas: View[] = facts.shown?.atlas
-		? [{ key: 'atlas', name: 'Map', icon: PANEL_ICONS.atlas }]
+		? [{ key: 'atlas', name: 'Atlas', icon: PANEL_ICONS.atlas }]
 		: [];
 	return [
 		...atlas,

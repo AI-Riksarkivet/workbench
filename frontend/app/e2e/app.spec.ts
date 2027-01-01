@@ -149,7 +149,7 @@ test('the datasets are a gallery: each named, counted and linked, a picture data
 	await expect(letters).toHaveAccessibleName(/^Letters Pictures · 6 tables · 32 rows/);
 	// Its id is not read out: it is there for who points at the name.
 	await expect(letters.getByTitle('lake~acme$letters', { exact: true })).toHaveText('Letters');
-	await expect(letters.getByRole('img', { name: 'Map' })).toBeVisible();
+	await expect(letters.getByRole('img', { name: 'Atlas' })).toBeVisible();
 	await expect(letters).toHaveAttribute('href', '/datasets/lake~acme%24letters?project=acme');
 	await expect(page).toHaveTitle('Datasets · workbench');
 	// Three of its documents, drawn.

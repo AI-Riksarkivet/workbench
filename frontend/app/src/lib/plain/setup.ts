@@ -126,7 +126,7 @@ export function readSetups(params: Params & Pick<URLSearchParams, 'has'>): {
 			place: atlas.vector !== undefined ? 'vector' : 'columns',
 		});
 		if (parsed.success) setups.atlas = parsed.output;
-		else problems.push('the map set-up is not one the workbench can read');
+		else problems.push('the atlas set-up is not one the workbench can read');
 	}
 	const graph = picked(params, GRAPH_KEYS);
 	if (Object.keys(graph).length > 0) {

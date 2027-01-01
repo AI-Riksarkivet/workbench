@@ -60,11 +60,12 @@ const PURPOSE: Readonly<Record<string, string>> = {
 	'search.caption': 'A line shown under a row’s title.',
 	'search.metadata': 'What is shown beside a row, each under a label of yours.',
 	'search.alignments': 'When each word was said.',
-	'search.atlas_x': 'How far right a row’s point stands in the Map panel.',
-	'search.atlas_y': 'How far down a row’s point stands in the Map panel.',
-	'search.atlas_cluster': 'The group a row’s point belongs to, which the Map panel colours it by.',
+	'search.atlas_x': 'How far right a row’s point stands in the Atlas panel.',
+	'search.atlas_y': 'How far down a row’s point stands in the Atlas panel.',
+	'search.atlas_cluster':
+		'The group a row’s point belongs to, which the Atlas panel colours it by.',
 	'search.atlas_topics':
-		'What a row is about, the broadest first: the Map panel names and colours its parts by it.',
+		'What a row is about, the broadest first: the Atlas panel names and colours its parts by it.',
 	frames: 'A picture for each row.',
 	'frames.thumbnail': 'A small copy of a row’s picture, which lists and the map load in its place.',
 	diarization: 'Who speaks when.',
@@ -80,7 +81,7 @@ export const purposeOf = (path: string): string | null => PURPOSE[path] ?? null;
 /** What the form has no role of its own for (`workbench.lancekit.declaring.differing`). */
 const OTHER_NAMES: Readonly<Record<string, string>> = {
 	'search.other': 'the other searches',
-	atlas: 'the map',
+	atlas: 'the atlas',
 	'embeddings.model': 'the model behind the compared vectors',
 	other: 'what this form does not show',
 };

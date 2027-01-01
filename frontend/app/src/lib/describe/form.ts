@@ -616,7 +616,7 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 			...placeFields(suggestion, search, answers, writable),
 		);
 		if (search.atlas_topics.state !== 'absent')
-			out.push(many(TOPICS, 'Map topics', search.atlas_topics, search.row_table, answers));
+			out.push(many(TOPICS, 'Atlas topics', search.atlas_topics, search.row_table, answers));
 	}
 	const frames = chosen('frames', suggestion.frames, frameKey, answers, writable);
 	out.push(one('frames', 'Frames', suggestion.frames, frameKey, answers, writable));
@@ -680,7 +680,7 @@ function fields(suggestion: Suggestion, answers: Answers, writable: Writable): F
 		out.push(
 			fact(
 				`atlas.${name}`,
-				`Map ${name}`,
+				`Atlas ${name}`,
 				'stated',
 				mayWrite(writable, table)
 					? `${table}: ${x}, ${y}${coloured}`
@@ -711,13 +711,13 @@ function placeFields(
 	if ([atlas_x, atlas_y, atlas_cluster].every(({ state }) => state === 'absent'))
 		return suggestion.atlas.some(({ table }) => table === row_table)
 			? []
-			: [fact(PLACES[0], 'Map', 'absent', NOTHING_FITS, null, null)];
+			: [fact(PLACES[0], 'Atlas', 'absent', NOTHING_FITS, null, null)];
 	const field = (path: string, title: string, choice: AnyChoice<string>): Field =>
 		one(path, title, choice, inTable(row_table), answers, writable);
 	return [
-		field(PLACES[0], 'Map x', atlas_x),
-		field(PLACES[1], 'Map y', atlas_y),
-		field(CLUSTER, 'Map group', atlas_cluster),
+		field(PLACES[0], 'Atlas x', atlas_x),
+		field(PLACES[1], 'Atlas y', atlas_y),
+		field(CLUSTER, 'Atlas group', atlas_cluster),
 	];
 }
 
@@ -731,10 +731,10 @@ function unplaced(all: readonly Field[]): { path: string; title: string }[] {
 	const grouped = column(CLUSTER) !== null || (placeable && column(TOPICS) !== null);
 	if (x === null && y === null && !grouped) return [];
 	if (x !== null && x === y)
-		return [{ path: PLACES[1], title: 'Map y, a column other than its x' }];
+		return [{ path: PLACES[1], title: 'Atlas y, a column other than its x' }];
 	return [
-		...(x === null ? [{ path: PLACES[0], title: 'Map x' }] : []),
-		...(y === null ? [{ path: PLACES[1], title: 'Map y' }] : []),
+		...(x === null ? [{ path: PLACES[0], title: 'Atlas x' }] : []),
+		...(y === null ? [{ path: PLACES[1], title: 'Atlas y' }] : []),
 	];
 }
 

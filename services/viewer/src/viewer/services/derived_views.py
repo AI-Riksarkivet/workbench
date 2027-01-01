@@ -569,7 +569,7 @@ def build_atlas(ds: lance.LanceDataset, columns: list[ColumnView], spec: AtlasSp
     """
     by_columns = spec.x is not None or spec.y is not None
     if (spec.vector is not None) == by_columns or (by_columns and (spec.x is None or spec.y is None)):
-        raise ValidationError("a map is placed by two numeric columns (x and y) or by one vector column, not both")
+        raise ValidationError("an atlas is placed by two numeric columns (x and y) or by one vector column, not both")
     projection: dict[str, str] = {}
     cap = ATLAS_POINTS
     if spec.vector is not None:

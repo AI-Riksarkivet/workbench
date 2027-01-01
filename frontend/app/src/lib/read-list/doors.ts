@@ -8,7 +8,7 @@
 export const SHOWN_IN = [
 	'Results',
 	'Rows',
-	'Map',
+	'Atlas',
 	'Graph',
 	'Tree',
 	'Player',
@@ -46,15 +46,15 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[/^\/api\/columns$/, { name: 'Columns to filter by', shownIn: 'Results', about: METADATA }],
 	[/^\/api\/row$/, { name: 'Row', shownIn: 'Values' }],
 	[/^\/api\/neighbours$/, { name: 'Similar items', shownIn: 'Similar' }],
-	[/^\/api\/atlas\/status$/, { name: 'Map status', shownIn: 'Map' }],
-	[/^\/api\/atlas\/points$/, { name: 'Map points', shownIn: 'Map', family: 'map points' }],
+	[/^\/api\/atlas\/status$/, { name: 'Atlas status', shownIn: 'Atlas' }],
+	[/^\/api\/atlas\/points$/, { name: 'Atlas points', shownIn: 'Atlas', family: 'atlas points' }],
 	[
 		/^\/api\/atlas\/sample$/,
-		{ name: 'Map points', shownIn: 'Map', family: 'map points', each: 'sample' },
+		{ name: 'Atlas points', shownIn: 'Atlas', family: 'atlas points', each: 'sample' },
 	],
 	[
 		/^\/api\/atlas\/points\/[^/]+$/,
-		{ name: 'Map points', shownIn: 'Map', family: 'map points', each: 'chunk' },
+		{ name: 'Atlas points', shownIn: 'Atlas', family: 'atlas points', each: 'chunk' },
 	],
 	[/^\/api\/atlas\/chunks/, { name: 'Rows of a selection', shownIn: 'Results' }],
 	[/^\/api\/doc-chunks$/, { name: 'Transcript', shownIn: 'Player', family: 'transcript' }],
@@ -80,7 +80,7 @@ const DOORS: readonly (readonly [RegExp, Named])[] = [
 	[/\/tables\/([^/]+)\/rows$/, { name: (at) => `Rows of ${table(at)}`, shownIn: 'Rows' }],
 	[/\/tables\/([^/]+)\/rows\/\d+$/, { name: (at) => `Row of ${table(at)}`, shownIn: 'Values' }],
 	[/\/tables\/([^/]+)\/profile$/, { name: (at) => `Profile of ${table(at)}`, shownIn: 'Page' }],
-	[/\/tables\/([^/]+)\/atlas$/, { name: (at) => `Map of ${table(at)}`, shownIn: 'Map' }],
+	[/\/tables\/([^/]+)\/atlas$/, { name: (at) => `Atlas of ${table(at)}`, shownIn: 'Atlas' }],
 	[/\/tables\/([^/]+)\/graph$/, { name: (at) => `Graph of ${table(at)}`, shownIn: 'Graph' }],
 	[
 		/\/tables\/([^/]+)\/graph\/check$/,

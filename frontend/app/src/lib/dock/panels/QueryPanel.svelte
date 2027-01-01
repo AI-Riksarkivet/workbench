@@ -341,7 +341,7 @@
 			'An answer in Cypher that names nodes is drawn, and its rows are listed in the Results panel. Return a node or a relationship itself to have it drawn: RETURN a, or RETURN r, and not only a.name.',
 			...(view !== null && view.atlasSpaces.length > 0
 				? [
-						`An answer that holds ${new Intl.ListFormat('en').format(view.keyFields)} names items of this dataset: Show on map lights every one of them on the map and lists them in Results.`,
+						`An answer that holds ${new Intl.ListFormat('en').format(view.keyFields)} names items of this dataset: Show on map lights every one of them on the Atlas and lists them in Results.`,
 					]
 				: []),
 			'With no ORDER BY the rows stand in the order of their columns.',

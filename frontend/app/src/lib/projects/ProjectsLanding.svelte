@@ -480,7 +480,7 @@
 								<Empty.Media variant="icon"><FolderPlus /></Empty.Media>
 								<Empty.Title>No projects yet</Empty.Title>
 								<Empty.Description>
-									Create one, then send items into it from a dataset's search results or its map.
+									Create one, then send items into it from a dataset's search results or its atlas.
 								</Empty.Description>
 							</Empty.Header>
 							<Empty.Content

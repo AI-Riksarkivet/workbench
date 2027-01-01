@@ -263,32 +263,32 @@ _LEFT_OUT: Final[dict[str, tuple[_Changes, dict[str, str], _Changes]]] = {
     ),
     "x": (
         {"atlas/0/x": "word"},
-        {"search.atlas_x": "the x column of the map, word, holds text, not numbers"},
+        {"search.atlas_x": "the x column of the atlas, word, holds text, not numbers"},
         {"atlas": []},
     ),
     "y": (
         {"atlas/0/y": "gone"},
-        {"search.atlas_y": "the y column of the map, gone, is not in lines"},
+        {"search.atlas_y": "the y column of the atlas, gone, is not in lines"},
         {"atlas": []},
     ),
     "groups": (
         {"atlas/0/cluster": "real"},
-        {"search.atlas_cluster": "the cluster column of the map, real, holds numbers with decimals, not whole numbers"},
+        {"search.atlas_cluster": "the cluster column of the atlas, real, holds numbers with decimals, not whole numbers"},
         {"atlas/0/cluster": None},
     ),
     "points-of-no-document": (
         {"atlas/0/table": "tree"},
-        {"atlas.map": "the map is read from tree, which has no column doc_id (the document key)"},
+        {"atlas.map": "the atlas is read from tree, which has no column doc_id (the document key)"},
         {"atlas": []},
     ),
     "colour": (
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "pair", "column": "pairs"}]},
-        {"atlas.map": 'the colour "pair" of the map, the column pairs, holds pairs of names and values, not single values'},
+        {"atlas.map": 'the colour "pair" of the atlas, the column pairs, holds pairs of names and values, not single values'},
         {},
     ),
     "a-topic-of-the-items": (
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "theme", "column": "gone"}], "atlas/0/topics": ["theme", "kind"]},
-        {"search.atlas_topics": 'the topic "theme" of the map, the column gone, is not in lines'},
+        {"search.atlas_topics": 'the topic "theme" of the atlas, the column gone, is not in lines'},
         {"atlas/0/topics": ["kind"]},
     ),
     "topics-that-are-no-topics": (
@@ -297,13 +297,13 @@ _LEFT_OUT: Final[dict[str, tuple[_Changes, dict[str, str], _Changes]]] = {
             "atlas/0/topics": ["mood", "pages", "kind"],
         },
         {
-            "search.atlas_topics": 'the topic "mood" of the map is none of its colours; the topic "pages" of the map, the column whole, holds whole numbers, not text'
+            "search.atlas_topics": 'the topic "mood" of the atlas is none of its colours; the topic "pages" of the atlas, the column whole, holds whole numbers, not text'
         },
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "pages", "column": "whole"}], "atlas/0/topics": ["kind"]},
     ),
     "colour-of-tensors": (
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "grid", "column": "tensor"}]},
-        {"atlas.map": 'the colour "grid" of the map, the column tensor, holds grids of numbers, not single values'},
+        {"atlas.map": 'the colour "grid" of the atlas, the column tensor, holds grids of numbers, not single values'},
         {},
     ),
     "colour-of-the-broadest-layer": (
@@ -315,20 +315,20 @@ _LEFT_OUT: Final[dict[str, tuple[_Changes, dict[str, str], _Changes]]] = {
             ]
         },
         {
-            "atlas.map": 'the colour "layer" of the map, the column layer_1, holds lists, not single values; the colour "level" of the map reads the columns level_0, level_1 and so on, and lines has none of them'
+            "atlas.map": 'the colour "layer" of the atlas, the column layer_1, holds lists, not single values; the colour "level" of the atlas reads the columns level_0, level_1 and so on, and lines has none of them'
         },
         {},
     ),
     # An atlas, a colour of one and a search are each chosen by name.
-    "an-atlas-twice": ({"atlas": [_DESCRIPTION["atlas"][0], _AN_ATLAS]}, {"atlas.map": "two maps are called map, and one is chosen by its name"}, {}),
+    "an-atlas-twice": ({"atlas": [_DESCRIPTION["atlas"][0], _AN_ATLAS]}, {"atlas.map": "two atlases are called map, and one is chosen by its name"}, {}),
     "an-atlas-beside-another": (
         {"atlas": [_DESCRIPTION["atlas"][0], {**_AN_ATLAS, "name": "other", "y": "gone"}]},
-        {"atlas.other": 'the y column of the map "other", gone, is not in lines'},
+        {"atlas.other": 'the y column of the atlas "other", gone, is not in lines'},
         {},
     ),
     "a-colour-twice": (
         {"atlas/0/channels": [{"name": "kind", "column": "word"}, {"name": "kind", "column": "day"}]},
-        {"atlas.map": "two colours of the map are called kind, and one is chosen by its name"},
+        {"atlas.map": "two colours of the atlas are called kind, and one is chosen by its name"},
         {},
     ),
     "a-search-twice": (

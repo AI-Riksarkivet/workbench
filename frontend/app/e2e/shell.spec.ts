@@ -105,7 +105,7 @@ test('a dataset’s sidebar is the menu, the dataset switcher and the panels, ea
 	await expect(switcher).toHaveAttribute('title', 'lake~acme$letters');
 	// The panels under what they are of, each drawn with its icon.
 	for (const [heading, names] of [
-		['All items', ['Results', 'Map', 'Graph', 'Tree']],
+		['All items', ['Results', 'Atlas', 'Graph', 'Tree']],
 		['Tables', ['Query', 'Schema']],
 	] as const) {
 		await expect(rail(page).getByText(heading, { exact: true })).toBeVisible();
@@ -141,7 +141,7 @@ test('a dataset’s sidebar is the menu, the dataset switcher and the panels, ea
 	await page.keyboard.press('Escape');
 	const send = footer(page, 'Results').getByRole('button', { name: /^Send/ });
 	await expect(send).toHaveAccessibleDescription(
-		'Search, or select a region of the map, then send what is listed to a project.',
+		'Search, or select a region of the atlas, then send what is listed to a project.',
 	);
 	const search = page.getByRole('searchbox', { name: /this dataset/ });
 	await search.fill('harbour');

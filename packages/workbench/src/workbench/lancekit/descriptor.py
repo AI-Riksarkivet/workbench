@@ -1029,9 +1029,9 @@ class _Fitting:
         placed, fits = place_of(self._declared), list[AtlasSpace]()
         for space in self._declared.atlas:
             role, own = f"atlas.{space.name}", space is placed
-            the = f'the map "{space.name}"' if len(self._declared.atlas) > 1 else "the map"
+            the = f'the atlas "{space.name}"' if len(self._declared.atlas) > 1 else "the atlas"
             if any(kept.name == space.name for kept in fits):
-                self._say(role, f"two maps are called {space.name}, {_CHOSEN_BY_NAME}")
+                self._say(role, f"two atlases are called {space.name}, {_CHOSEN_BY_NAME}")
                 continue
             place, says = "search.atlas_x" if own else role, _Role(says=the)
             info = self._table(place, says, space.table)

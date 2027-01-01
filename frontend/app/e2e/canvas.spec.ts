@@ -4020,7 +4020,7 @@ for (const item of [
 		await expect(player.getByTestId('viewer-title')).toHaveText('A letter from the harbour');
 		await expect(player.getByTestId('viewer-position')).toHaveText(item.position);
 		// The atlas beside it is centred on the item's point, which its ring marks.
-		const atlas = page.getByRole('region', { name: 'Map' });
+		const atlas = page.getByRole('region', { name: 'Atlas' });
 		const map = atlas.getByTestId('atlas-canvas');
 		await expect(map).toHaveAttribute('data-ready', 'true');
 		await expect

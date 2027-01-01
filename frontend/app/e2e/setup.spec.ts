@@ -17,7 +17,7 @@ import { newView, pickerOf, sharedLink, viewAction } from './view-picker';
 
 const DATASET = '/datasets/archive~field%24survey';
 
-async function openPanel(page: Page, name: 'Map' | 'Graph' | 'Tree'): Promise<void> {
+async function openPanel(page: Page, name: 'Atlas' | 'Graph' | 'Tree'): Promise<void> {
 	await page.getByRole('button', { name: 'Open a panel' }).last().click();
 	const item = page.getByRole('menuitem', { name: new RegExp(`^${name}`) });
 	await expect(item).toContainText('Set up…');
@@ -33,8 +33,8 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 	const violations = await watchCsp(page);
 	await page.goto(DATASET);
 
-	await openPanel(page, 'Map');
-	const form = page.getByRole('form', { name: 'Set up the map' });
+	await openPanel(page, 'Atlas');
+	const form = page.getByRole('form', { name: 'Set up the atlas' });
 	await expect(form.getByRole('combobox', { name: 'Vector: embedding' })).toBeVisible();
 	await expect(form.getByRole('combobox', { name: 'Label: note' })).toBeVisible();
 	await expect(form.getByRole('combobox', { name: 'Colour by: None' })).toBeVisible();
@@ -42,12 +42,12 @@ test('the atlas opens on the vector the schema suggests, draws once confirmed, a
 
 	await form.getByRole('combobox', { name: /^Colour by/ }).click();
 	await page.getByRole('option', { name: /^site/ }).click();
-	await form.getByRole('button', { name: 'Draw the map' }).click();
+	await form.getByRole('button', { name: 'Draw the atlas' }).click();
 
-	const atlas = page.getByRole('region', { name: 'Map' });
-	await expect(shown(page, 'Map')).toHaveText('4 of 4 rows');
+	const atlas = page.getByRole('region', { name: 'Atlas' });
+	await expect(shown(page, 'Atlas')).toHaveText('4 of 4 rows');
 	// How the map was placed is a note, not something left out: it is in the footer's note.
-	await footer(page, 'Map').getByRole('button', { name: 'Note' }).focus();
+	await footer(page, 'Atlas').getByRole('button', { name: 'Note' }).focus();
 	await expect(page.getByText('PCA of embedding, 91% of variance kept')).toBeVisible();
 	// One of the four points sits in the middle of the map, where the pixels are read.
 	await expect
@@ -186,8 +186,8 @@ test('a set-up atlas says of a selection how the column it is coloured by is spr
 	// All four, by a number whose values are 1 to 4.
 	await page.goto(`${DATASET}?panel=atlas&av=embedding&ac=n`);
 	await lassoBetween(page, 0.02, 0.98, 0.98);
-	await expect(footer(page, 'Map').getByRole('status')).toHaveText('4 of 4 rows · 4 selected');
-	const button = toolbar(page, 'Map').getByRole('button', { name: 'Statistics' });
+	await expect(footer(page, 'Atlas').getByRole('status')).toHaveText('4 of 4 rows · 4 selected');
+	const button = toolbar(page, 'Atlas').getByRole('button', { name: 'Statistics' });
 	await button.click();
 	const pane = page.getByRole('region', { name: 'Statistics', exact: true });
 	await expect(pane.getByRole('radiogroup')).toHaveCount(0);
@@ -196,13 +196,13 @@ test('a set-up atlas says of a selection how the column it is coloured by is spr
 	).toHaveText(/^1\s*1 selected \(25 %\)\s*1 \(25 %\)$/);
 	// Of one row, at one end of the map, the card says the value itself.
 	await lassoBetween(page, 0.02, 0.3, 0.98);
-	await expect(toolbar(page, 'Map')).toContainText('1 selected');
+	await expect(toolbar(page, 'Atlas')).toContainText('1 selected');
 	await expect(pane.getByRole('region', { name: 'n' }).locator('header')).toHaveText(/^n\s*[1-4]$/);
 	expect((await callsOf(page, who)).filter((c) => c.path.includes('distribution'))).toEqual([]);
 
 	await page.goto(`${DATASET}?panel=atlas&av=embedding`);
 	await lassoBetween(page, 0.02, 0.98, 0.98);
-	await expect(toolbar(page, 'Map')).toContainText('4 selected');
+	await expect(toolbar(page, 'Atlas')).toContainText('4 selected');
 	await expect(button).toHaveCount(0);
 });
 
@@ -214,8 +214,8 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	const who = person('Barbara');
 	await signIn(context, who);
 	await page.goto(`${DATASET}?where=note.contains.salt`);
-	await openPanel(page, 'Map');
-	await page.getByRole('button', { name: 'Draw the map' }).click();
+	await openPanel(page, 'Atlas');
+	await page.getByRole('button', { name: 'Draw the atlas' }).click();
 	await newView(page, 'Embedding');
 	await viewAction(page, 'Make default: Embedding');
 	const link = page.url();
@@ -225,23 +225,23 @@ test('a view keeps the set-ups and opens with the dataset, a link draws them in 
 	await expect(page).toHaveURL(/av=embedding/);
 	await expect(page).toHaveURL(/where=note\.contains\.salt/);
 	// The table's filters are its map's too.
-	await expect(shown(page, 'Map')).toContainText('2 of 4 match');
+	await expect(shown(page, 'Atlas')).toContainText('2 of 4 match');
 
 	// Another browser, which saved nothing, draws the same atlas from the link alone.
 	const other = await browser.newContext();
 	await signIn(other, person('Stranger'));
 	const fresh = await other.newPage();
 	await fresh.goto(link);
-	await expect(shown(fresh, 'Map')).toContainText('2 of 4 match');
+	await expect(shown(fresh, 'Atlas')).toContainText('2 of 4 match');
 
 	// A set-up naming a column the table does not hold reads nothing and says so.
 	await fresh.goto(`${DATASET}?panel=atlas&ax=east&ay=north`);
-	const atlas = fresh.getByRole('region', { name: 'Map' });
+	const atlas = fresh.getByRole('region', { name: 'Atlas' });
 	await expect(atlas.getByRole('alert')).toContainText(
 		'Its set-up names columns the table no longer holds: east, north.',
 	);
 	await atlas.getByRole('button', { name: 'Set up again' }).click();
-	await expect(fresh.getByRole('form', { name: 'Set up the map' })).toBeVisible();
+	await expect(fresh.getByRole('form', { name: 'Set up the atlas' })).toBeVisible();
 
 	// A set-up a link cannot be trusted with is left out, with the reason.
 	await fresh.goto(`${DATASET}?panel=graph&gs=sideways&gf=src&gt=dst`);
@@ -282,8 +282,8 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	const sharer = person('Barbara');
 	await signIn(context, sharer);
 	await page.goto(DATASET);
-	await openPanel(page, 'Map');
-	await page.getByRole('button', { name: 'Draw the map' }).click();
+	await openPanel(page, 'Atlas');
+	await page.getByRole('button', { name: 'Draw the atlas' }).click();
 	const rows = page.getByRole('region', { name: 'Rows' });
 	await rows.getByRole('searchbox').fill('salt');
 	await rows.getByRole('searchbox').press('Enter');
@@ -318,8 +318,8 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	// The picker names it; nothing is gone, so the page says nothing more.
 	await expect(pickerOf(reader)).toHaveAccessibleName('View: Salt atlas (from a link)');
 	await expect(reader.getByRole('status').filter({ hasText: 'Salt atlas' })).toHaveCount(0);
-	await expect(reader.getByRole('tab', { name: /^Map/ })).toBeVisible();
-	await expect(shown(reader, 'Map')).toContainText('2 of 4 match');
+	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
+	await expect(shown(reader, 'Atlas')).toContainText('2 of 4 match');
 	const theirRows = reader.getByRole('region', { name: 'Rows' });
 	await expect(theirRows.getByRole('searchbox')).toHaveValue('salt');
 	await expect(theirRows.getByRole('table').getByRole('row')).toHaveCount(3);
@@ -337,7 +337,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
 	await expect(reader.getByRole('status').filter({ hasText: 'table gone' })).toHaveText(
 		/This view names the table gone, which this dataset no longer holds: its set-ups, search and filters were left out\./,
 	);
-	await expect(reader.getByRole('tab', { name: /^Map/ })).toBeVisible();
+	await expect(reader.getByRole('tab', { name: /^Atlas/ })).toBeVisible();
 	await reader.unrouteAll();
 	// Saving it as one's own is one Enter: the form opens on its name.
 	await pickerOf(reader).click();
@@ -391,7 +391,7 @@ test('a view shared by its link opens for another reader as it was saved and is 
  *  failing. */
 async function drawSuggested(
 	page: Page,
-	name: 'Map' | 'Graph' | 'Tree',
+	name: 'Atlas' | 'Graph' | 'Tree',
 	lead: RegExp,
 	status: string,
 ): Promise<Locator> {
@@ -543,7 +543,7 @@ test('the demo survey draws its suggested atlas, graph and tree, and a port no c
 	await tree.getByRole('button', { name: /^Visby — 15 rows/ }).click();
 	await expect(rows.getByRole('status').last()).toHaveText('1–15 of 15 rows at or under Visby');
 
-	const atlas = await drawSuggested(page, 'Map', /^embedding/, '60 of 60 rows');
+	const atlas = await drawSuggested(page, 'Atlas', /^embedding/, '60 of 60 rows');
 	// Its four clusters lie towards the panel's edges, so the whole canvas is read, clear of what is laid over it.
 	await expect
 		.poll(() => drawnPixelsClearOf(page, atlas.locator('canvas').first(), atlas), {

@@ -56,14 +56,14 @@ export function linkFor(
 	const pictures = thumbSource(view);
 	const picturesProblem =
 		link.thumbs && pictures.role === null
-			? `the map’s pictures are for a dataset that declares frames or thumbnails: ${pictures.reason.replace(/\.$/, '')}`
+			? `the atlas’s pictures are for a dataset that declares frames or thumbnails: ${pictures.reason.replace(/\.$/, '')}`
 			: null;
 	// A stamped dataset draws its Atlas, Graph and Tree from its descriptor: a set-up the link carries is for a table with
 	// none, so it is not used, and the page says so rather than dropping it unseen.
 	const carried = Object.keys(link.setups).length > 0 || link.node !== null || link.setupProblem;
 	const problems = [
 		carried
-			? 'set-ups of the Map, Graph and Tree apply to a table with no workbench descriptor, and this dataset has one, which draws them'
+			? 'set-ups of the Atlas, Graph and Tree apply to a table with no workbench descriptor, and this dataset has one, which draws them'
 			: null,
 		picturesProblem,
 	].filter((p): p is string => p !== null);

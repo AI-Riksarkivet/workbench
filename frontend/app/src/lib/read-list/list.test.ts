@@ -55,7 +55,7 @@ describe('the reads of one gesture', () => {
 
 		expect(rest).toEqual([]);
 		expect(loaded).toMatchObject({
-			door: { name: 'Map points', shownIn: 'Map' },
+			door: { name: 'Atlas points', shownIn: 'Atlas' },
 			asked: 'The points of the map “text”',
 			rows: 500,
 			bytes: 6000,

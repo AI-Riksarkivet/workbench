@@ -1154,7 +1154,7 @@
 					<Empty.Media variant="icon"><Inbox /></Empty.Media>
 					<Empty.Title>No items yet</Empty.Title>
 					<Empty.Description
-						>Send items in from a dataset's search results, its map or a page of its rows.</Empty.Description
+						>Send items in from a dataset's search results, its atlas or a page of its rows.</Empty.Description
 					>
 				</Empty.Header>
 				<Empty.Content

@@ -31,7 +31,7 @@
 	/** A selection as its chip says it (the Atlas's stays listed once the map has let go of it, so it is not called
 	 *  selected), and the whole of what it is of. */
 	function said({ of, points, found, what }: Selection): { label: string; title?: string } {
-		if (of === 'atlas') return { label: `Map: ${counted(points, 'point')}` };
+		if (of === 'atlas') return { label: `Atlas: ${counted(points, 'point')}` };
 		if (of === 'graph') return { label: `Graph: ${what}` };
 		return {
 			label: explore.loadingHits && found === 0 ? 'Query' : `Query: ${counted(found, 'row')}`,
@@ -54,10 +54,7 @@
 				{
 					id: 'selection',
 					...said(selection),
-					clear:
-						of === 'query'
-							? 'Clear the query’s items'
-							: `Clear the ${of === 'atlas' ? 'map' : of} selection`,
+					clear: of === 'query' ? 'Clear the query’s items' : `Clear the ${of} selection`,
 					onclear: () => explore.clearMapSelection(),
 				},
 			];

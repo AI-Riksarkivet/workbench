@@ -53,7 +53,7 @@ test('before a search the dataset’s documents are browsed, and one opens in th
 });
 
 /** The dock's groups on a dataset never arranged: its results, and its views beside them. */
-const UNARRANGED = [['Results'], ['Map', 'Graph', 'Tree']];
+const UNARRANGED = [['Results'], ['Atlas', 'Graph', 'Tree']];
 const INSPECTED = [...UNARRANGED, ['Player', 'Values', 'Similar']];
 
 test('a hit opens the inspector on the right with Player in front, the focus left on the hit; the tab the reader chose stays, and closed it opens again on the next selection', async ({

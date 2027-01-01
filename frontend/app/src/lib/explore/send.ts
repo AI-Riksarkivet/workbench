@@ -36,7 +36,7 @@ export function sendRefusal(opts: {
 	projectChosen?: boolean;
 }): string | null {
 	const { fetched, total, cap = SEND_TASK_CAP, projectChosen = true } = opts;
-	if (total === 0) return 'Search, or select a region of the map, to have items to send.';
+	if (total === 0) return 'Search, or select a region of the atlas, to have items to send.';
 	if (total > cap) {
 		return `${total.toLocaleString()} items selected exceeds the ${cap.toLocaleString()} one send takes: narrow the selection.`;
 	}

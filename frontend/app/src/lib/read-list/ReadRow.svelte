@@ -40,7 +40,7 @@
 		Player: PANEL_ICONS.player,
 		Values: PANEL_ICONS.row,
 		Similar: PANEL_ICONS.neighbours,
-		Map: PANEL_ICONS.atlas,
+		Atlas: PANEL_ICONS.atlas,
 		Graph: PANEL_ICONS.graph,
 		Tree: PANEL_ICONS.tree,
 		Query: PANEL_ICONS.query,

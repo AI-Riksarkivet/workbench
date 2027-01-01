@@ -384,7 +384,7 @@ test('what a plain table cannot do is disabled with its reason', async ({ page, 
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await page.getByRole('button', { name: 'Open a panel' }).first().click();
 	const views = page.getByRole('menu').getByRole('group', { name: 'All rows' });
-	for (const view of ['Map', 'Graph', 'Tree'])
+	for (const view of ['Atlas', 'Graph', 'Tree'])
 		await expect(views.getByRole('menuitem', { name: view })).toContainText('Set up…');
 	await expect(page.getByRole('menuitem', { name: 'Player' })).toHaveAccessibleDescription(
 		'nothing describes this table’s media to a player, and Values shows a row’s own pictures and sound',
@@ -720,7 +720,7 @@ test('a writer describes a plain dataset by answering what is asked, and it is e
 	await expect(
 		footer(page, 'Results').getByRole('button', { name: 'Send to a project' }),
 	).toHaveAccessibleDescription(
-		'Search, or select a region of the map, then send what is listed to a project.',
+		'Search, or select a region of the atlas, then send what is listed to a project.',
 	);
 	const put = (await callsOf(page, who)).filter((c) => c.method === 'PUT');
 	expect(put.map((c) => [c.path, c.status])).toEqual([['/descriptors/lake~acme%24films', 200]]);
@@ -866,7 +866,7 @@ test('a person’s description is edited from its answers, the page follows it a
 	await dialog.getByRole('button', { name: 'Save description' }).click();
 	await expect(dialog).toBeHidden();
 	// The chunks are the items, and the films' atlas is over the chunks: the Atlas is fed.
-	const atlas = page.getByRole('menu').getByRole('menuitem', { name: /^Map/ });
+	const atlas = page.getByRole('menu').getByRole('menuitem', { name: /^Atlas/ });
 	/** The menu's Atlas as the saved description leaves it: the page is drawn afresh after a save, which closes a menu
 	 *  opened before it. */
 	const atlasIs = (judge: () => Promise<void>): Promise<void> =>
@@ -895,7 +895,7 @@ test('a person’s description is edited from its answers, the page follows it a
 	await expect(dialog).toBeHidden();
 	await atlasIs(() =>
 		expect(atlas).toHaveAccessibleDescription(
-			'this dataset’s description names no x and y columns for a map of the table in view',
+			'this dataset’s description names no x and y columns for an atlas of the table in view',
 			{ timeout: 1000 },
 		),
 	);
@@ -908,13 +908,13 @@ test('a person’s description is edited from its answers, the page follows it a
 	await across.getByText('chunk_id', { exact: true }).click();
 	const save = dialog.getByRole('button', { name: 'Save description' });
 	await expect(save).toHaveAccessibleDescription(
-		/^One answer left before it can be saved\s*Map y$/,
+		/^One answer left before it can be saved\s*Atlas y$/,
 	);
 	const up = await openRole(dialog, 'search.atlas_y');
 	await up.getByText('frame_idx', { exact: true }).click();
 	await save.click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('article', { name: 'chunk_frames' })).toContainText('Map x');
+	await expect(page.getByRole('article', { name: 'chunk_frames' })).toContainText('Atlas x');
 	await atlasIs(() =>
 		expect(atlas).not.toHaveAttribute('aria-disabled', 'true', { timeout: 1000 }),
 	);
@@ -1097,8 +1097,8 @@ async function write(
 /** Wait until the Atlas, where the page shows one, has read its points: a version taken from under a read still in
  *  flight is rightly refused, which a test of what the reader does next would meet or not by how fast the map read. */
 async function mapRead(page: Page): Promise<void> {
-	if (await page.getByRole('region', { name: 'Map' }).isVisible())
-		await expect(shown(page, 'Map')).toHaveText(/^\d+ points?/);
+	if (await page.getByRole('region', { name: 'Atlas' }).isVisible())
+		await expect(shown(page, 'Atlas')).toHaveText(/^\d+ points?/);
 }
 
 /** Remove `who`'s versions of `table` below `below`, as a cleanup does. */
